@@ -1,0 +1,37 @@
+# ---- 运行数据与产物（不入库） ----
+/输出/
+/cache/
+/gui_settings.json
+/gui_run.log
+/gui_err.log
+/gui_post.log
+/gui_post_err.log
+/gui_ascii.log
+/gui_dbg.txt
+/gui_sources.txt
+*.log
+*.tmp
+*.tmp.mp4
+*.embedtmp.mp4
+*.partial.mp4
+*_cover.jpg
+__pycache__/
+*.pyc
+
+# ---- 第三方运行时/模型（约 5GB，由发布包/组件清单管理，不入 Git） ----
+/tools/
+/ascii/
+
+# ---- 本地发布/更新暂存与设计草稿 ----
+/updates/
+/staging/
+/releases/
+_p0_work/
+_*_work/
+
+# ---- 编辑器/系统 ----
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini

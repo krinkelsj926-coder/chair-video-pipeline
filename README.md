@@ -1,0 +1,77 @@
+# Chair 视频流水线
+
+> 本地运行的 4K / 120fps 视频处理流水线：补帧、超分、降噪、调色、后处理、自动队列，以及封面、字幕、体检与修复等配套工具。
+
+当前版本：见 [`VERSION`](VERSION)（SemVer 2.0.0）。用户使用说明见 [`使用说明.txt`](使用说明.txt)，逐次改动见 [`CHANGELOG.md`](CHANGELOG.md)，详细开发记录见 [`修复与更新说明.txt`](修复与更新说明.txt)。
+
+## 运行要求
+
+- Windows 10/11 64 位，系统自带 Windows PowerShell 5.1；无需安装 Python/ffmpeg。
+- 补帧/超分/编码依赖 NVIDIA 显卡（RIFE、Real-ESRGAN、NVENC）。
+- `tools/`（FFmpeg、RIFE、Real-ESRGAN、ASR venv/模型）与 `ascii/`（MSYS2）约 5GB，属于本地打包的第三方组件，**不纳入 Git**；发布时作为独立组件随包提供并在 P1 阶段建立组件清单与校验。
+
+## 快速开始
+
+1. 双击 `启动 Chair.vbs`（无黑窗口，推荐）或 `启动 Chair.bat`。若 Windows 弹出「打开文件 - 安全警告」，选择「运行」。
+2. 拖入视频/文件夹，或用「选择文件」「选择文件夹」；按需勾选补帧/超分/降噪/调色等参数，点击「开始」。
+3. 成片与报告输出到 `输出\`；成功后中间帧 `w\` 自动清理，失败/中断任务的断点保留，可续跑。
+
+完整操作见 [`使用说明.txt`](使用说明.txt)。
+
+## 主要能力
+
+- **主流水线 `ve.ps1`**：拆帧 → RIFE 分块补帧 → Real-ESRGAN 超分 → 可选降噪/调色 → NVENC 编码 → 严格帧数校验；失败保留断点，自动重试 GPU 异常。
+- **GUI `gui.ps1`**：ASCII 终端风 WPF 界面，单实例锁；拖拽、参数下拉、处理队列、自动队列监控；「工具箱」提供清理、查重、体检、VFI 伪影雷达、字幕质检/对齐、兼容副档、观感预览。
+- **自动队列 `auto_shortest_first.ps1`**：按源时长从短到长批量处理，独立于 GUI 运行；状态写入 `输出\_auto_shortest\`，隔离区只保留轻量状态/报告。
+- **成片收尾**：自动生成金标封面并内嵌为 `attached_pic`、导出/内嵌软字幕（可选 ASR）、写入 `.meta.json`、生成处理报告。
+- **配套工具**：`chair_dupe_scan.ps1` 查重、`chair_inspect.ps1` 体检、`chair_vfi_qc.ps1` 伪影雷达、`chair_repair.ps1` 局部修复、`chair_subtitles*.ps1` 字幕、`chair_compat.ps1` 兼容副档、`chair_cleanup.ps1` 安全清理、`chair_cover.ps1` 封面、`chair_finalize.ps1` 一步收尾等。
+
+## 目录结构
+
+```text
+Chair/
+├─ VERSION / README.md / CHANGELOG.md    版本与文档
+├─ 使用说明.txt / 修复与更新说明.txt      用户手册与历史开发记录
+├─ Chair.bat / Chair.vbs                  启动入口
+├─ gui.ps1 / ve.ps1 / postproc.ps1        主程序
+├─ auto_shortest_first.ps1                自动队列
+├─ chair_*.ps1 / chair_*.py               配套工具
+├─ lib/                                   可测试的纯函数库（目前 ChairVersion）
+├─ scripts/dev-check.ps1                  本地/CI 自检入口
+├─ tests/                                 Pester 测试与夹具
+├─ assets/                                封面金标透明素材
+├─ tools/ (忽略)                          FFmpeg / RIFE / Real-ESRGAN / ASR 运行时与模型
+├─ ascii/ (忽略)                          MSYS2 ASCII 字符画环境
+├─ output/ 即 输出/ (忽略)                任务目录、w 断点、报告、日志与成片
+└─ cache/ (忽略)                          查重帧缓存等
+```
+
+（注：上图中 `output/` 仅示意，实际目录名为 `输出/`。）
+
+## 开发与自检
+
+```powershell
+# 本地自检：BOM + PowerShell 语法解析 + VERSION/CHANGELOG 一致性 + PSScriptAnalyzer + Pester
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\dev-check.ps1
+
+# 只跑测试
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\dev-check.ps1 -SkipAnalyzer
+```
+
+依赖开发模块（首次安装）：
+
+```powershell
+Install-Module Pester -Scope CurrentUser -Force -SkipPublisherCheck -MinimumVersion 5.0
+Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+```
+
+- 所有 `.ps1` 必须为 **UTF-8 with BOM**；`.gitattributes` 已设置 `*.ps1 -text` 防止 Git 改写字节。
+- 当前根目录脚本使用 Windows PowerShell 5.1，请勿引入 PowerShell 7 专属语法。
+- 新逻辑优先放进 `lib/` 纯函数并配套 `tests/`；改完运行 `dev-check.ps1`。
+- 不要提交 `输出/`、`tools/`、`ascii/`、`gui_settings.json` 或任何运行日志/缓存。
+
+## 版本与变更记录
+
+- 版本遵循 SemVer 2.0.0：`MAJOR.MINOR.PATCH[-预发布][+构建]`；解析与比较在 [`lib/ChairVersion.ps1`](lib/ChairVersion.ps1)，有完整单元测试覆盖官方优先级规则。
+- 发版时：更新 `VERSION` → 在 `CHANGELOG.md` 增加同版本小节 → 运行 `scripts\dev-check.ps1` → 打标签。
+- `CHANGELOG.md` 面向用户与集成方；`修复与更新说明.txt` 为历史开发流水记录，保留不删。

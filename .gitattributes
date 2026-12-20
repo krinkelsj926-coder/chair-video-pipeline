@@ -1,0 +1,20 @@
+# 保留 Windows 脚本的原始字节（UTF-8 BOM / 换行风格不改写）
+*.ps1 -text
+*.psm1 -text
+*.psd1 -text
+*.bat -text
+*.vbs -text
+*.py -text
+*.txt -text
+
+# 文档与 JSON 使用 LF，便于跨平台 diff
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary

@@ -1,0 +1,229 @@
+﻿﻿﻿十、2026-12-16 傍晚追加修复（进度条纹丝不动的根因 + 编码阶段进度）
+- 根因：Update-Progress 用 [math]::Max(0, [math]::Min(1, $frac)) 夹取进度。PowerShell 对 int/double 混合参数选中 int 重载，把 0~1 的小数四舍五入成 0 或 1，因此整个运行期间 ProgressBar.Value 几乎一直是 0，直到完成才被直接赋 1.0——表现为进度条纹丝不动。
+- 修复：改用 [double] 比较手动夹取（小于 0 取 0，大于 1 取 1），进度条按真实进度值推进；桩测试 35% 时 Bar.Value=0.9315 不再被截成 1。
+- 同时修复编码阶段进度：ffmpeg -progress 写在 输出\<文件名>\w\interp\.encode_progress.txt（不补帧时在 w\frames），原 GUI 读的是 输出\<文件名>\.encode_progress.txt，读不到就永远停 90%；现按 根目录 → w\interp → w\frames 依次查找，显示「编码 已完成/总数 剩约 xx 分  xx%」，整体进度映射到 90%~99%。
+- 已自测：语法 0 错误；提取真实函数做桩测试，编码 350/1000 帧、10 帧/秒时显示「编码 350/1000 剩约 1 分    93%」，Bar.Value=0.9315。
+
+十一、2026-12-18 傍晚修复（批量处理前的防坏片/防变速/防变形加固）
+- 音轨长于画面：编码与二次封装时按目标帧数/帧率裁剪音轨（-t），并新增 verify 检查：有源音轨时音频时长不得比视频长 0.15 秒以上，否则判失败、删除残片并保留中间帧。
+- VFR/帧率不一致：源帧率改为优先 avg_frame_rate，并按「实际视频流帧数 ÷ 视频流时长」计算有效帧率；若源有效帧率高于目标帧率（例如 144fps 直接设 -TargetFps 120）明确报错拒绝，不再静默变速；续跑沿用已保存的倍率与目标帧数（兼容 50→120 的 ×2.4）。
+- 4K 判定：队列的「已是 4K 级源就不超分」规则改为同时看宽、高与短边（宽≥3840 或高≥3840 或短边≥2160），竖屏/方形 4K 不再被误超分成 8K。
+- 超大分辨率：宽或高超过 4096 的源在补帧前按长边缩到 3840（保持比例），SuperRes=none 时输出保持 4K 级，不再只按宽度静默折半。
+- 非方形像素：保留源 SAR（最终编码与管道滤镜均加 setsar），verify 校验输出 SAR；不再一律变成 1:1 导致变形。
+- 多音轨：按 disposition.default 选轨（默认轨不在第一条也不会选错）；音频提取独立于拆帧并检查产物，失败判 audio 阶段失败；拆帧增加 .extract_done 标记，避免半截帧被当作完整。
+- 续跑防呆：state 记录源文件大小/修改时间与参数指纹；续跑时源文件变化或参数不一致将拒绝混用旧中间帧；旧版本 state 缺字段可自动补齐（已用合成旧断点验证）。
+- verify 增强：除帧数与黑帧抽样外，新增输出帧率、视频时长、音轨缺失/超长、SAR 校验；任一项不过即删除成片、回到编码阶段并保留中间帧，不会误判 OK 后清掉中间帧。
+- 验证：用合成样片（音轨比画面长、VFR、SAR 3:4、5120x2160、多音轨、144fps 超高帧率、改参数续跑、旧版断点续跑）全部实测通过；旧脚本仍被运行中的任务沿用，新启动任务才会加载新脚本。
+
+十二、2026-12-18 晚补充（单实例锁 + 编码/超分基准结论）
+- gui.ps1 增加单实例锁：同一会话重复启动会提示“已经在运行中”并自动退出，避免两个窗口同时写同一输出目录；实测隔离目录第二实例约 5.4 秒退出、首实例保持响应。
+- NVENC 4K120 3 秒样片测试：multipass fullres 画质微增但慢约 4.6%，tune uhq 体积约 -14% 但慢约 7.6%、SSIM 略降；队列继续保持 hevc_nvenc p7 cq20 不变。
+- Real-ESRGAN 1920×810/1920×1080 各 12 帧实测：自动 tile 与 -t 128/256 速度基本相同（2.5–3.9 秒），无崩溃；保持自动 tile，无需增加参数。详细数据见 D:\dsh\work\video\Chair_编码与超分基准实测_20261218.md。
+
+十三、2026-12-18 傍晚 GUI 视觉重做（shadcn/ui 风格，纯 WPF 原生实现，不引入新依赖）
+- 用户提供的两篇参考都是 Web 前端组件库合集（shadcn/ui、Ant Design 等，React/Vue/Tailwind），不能直接装进 PowerShell WPF；挑选 shadcn/ui 的设计语言在本项目 XAML 里原生复刻。
+- 配色改为 zinc 深色中性色：窗口底 #09090B，卡片 #111113，控件面 #18181B，边框 #27272A，正文 #FAFAFA/#E4E4E7，次要文字 #A1A1AA；去掉原来的荧光绿描边与高饱和色，只保留一个白底黑字的主操作按钮（开始/继续）。
+- 控件：8px 圆角描边按钮、16px 方形复选框（选中白底黑勾）、参数下拉触发器右侧加小箭头、细滚动条、圆角进度条（白条）、卡片化分组、顶部品牌行与快捷键提示。仅改视觉与布局，所有控件名称、事件、参数与处理逻辑未动。
+- 验证：Parser errors=0、BOM=True；离屏渲染 1064×941 预览检查无裁切；隔离目录实测 -AutoSource tiny.mp4 自动处理 exit=0 输出 tiny_30fps.mp4 90 帧 30fps；UIA 实测打开编码档下拉、切换归档并写入 gui_settings.json，console.log 无异常。
+- 备份：D:/dsh/work/video/_backup_scripts_20261218_gui4/gui.ps1.before_shadcn_theme；预览图 D:/dsh/work/video/Chair_UI新版预览_20261218.png。
+
+十四、2026-12-18 晚 GUI 采用真实开源组件库 AdonisUI 1.17.1（MIT）
+- 不在手写控件模板，改用 WPF 开源组件库 AdonisUI 1.17.1 + AdonisUI.ClassicTheme（MIT），DLL 随程序放在 lib\AdonisUI\，来源与许可见该目录「来源与许可.txt」；纯 PowerShell WPF 即可加载，无需安装 .NET 额外运行时。
+- 主题：加载 AdonisUI 自带 Dark 方案后追加 42 个颜色覆盖，把默认蓝强调改为深色中性（#09090B 底、#111113/#18181B 面、#27272A 边框、#FAFAFA 正文、#A1A1AA 次要文字、白底黑字主按钮）；按钮/复选框/进度条/滚动条/菜单/日志文本框全部使用 Adonis 默认样式。
+- 布局与功能保持上一版：品牌行、拖放区、参数卡片、输出预览、处理队列、状态与操作按钮、日志卡片；原有控件名称、事件、自动处理、断点续跑、设置保存逻辑未改。
+- 验证：gui.ps1 Parser errors=0、BOM=True（79350 字节）；隔离目录真实启动，-AutoSource tiny_test.mp4 自动处理 exit=0，输出 30 帧 30fps 1.000s 校验通过；真实桌面截图确认 Adonis 深色主题渲染正常；真实键盘打开编码档下拉菜单、选中「归档 · AV1 cq34」，按钮文字更新且 gui_settings.json 写入 BtnEnc=归档 · AV1 cq34。
+- 备份：D:/dsh/work/video/_backup_scripts_20261218_gui5/gui.ps1.before_adonis；预览图 D:/dsh/work/video/Chair_UI预览_AdonisUI_20261218.png。
+
+十五、2026-12-18 晚 GUI 重做为 ASCII 字符终端风（纯 WPF，无第三方 UI 库）
+- 按用户偏好弃用 AdonisUI 组件库方案（lib\AdonisUI 已移除，gui.ps1 不再加载第三方 UI DLL），完全使用 WPF 原生控件与自绘模板，零新增依赖，便携包结构不变。
+- 视觉：黑底荧光绿终端配色（底 #050805、面板 #07100B/#07120C、主绿 #5CFF8F、正文 #C7FFD8、次要 #6FA67D、边框 #1C3D26/#2D7A4A），全部方角；等宽字体栈 Cascadia Mono / Consolas / Microsoft YaHei UI。顶部 `C:\> chair.exe // video pipeline _`、`[ DROP ZONE ]`、`[ PARAMS ]`、`[ QUEUE ]`、`> 状态_`、`[x] 开 [ ] 关 点参数 [v] 切换`；复选框使用 `[x]` / `[ ]` 字符标记，按钮白字绿框、主操作按钮亮绿底黑字、进度条亮绿整块、日志区黑底绿字。
+- 交互与功能全部保留上一版：拖放/选择文件/快捷键、参数联动预览、真实进度与日志、队列列表（重试失败/清空/暂停/继续）、设置持久化到 gui_settings.json、单实例锁、后处理与 ASCII 模式、断点续跑；控件 x:Name 与业务逻辑未改。
+- 快捷键提示使用标准写法 `Ctrl+O 选文件   Ctrl+Shift+O 选文件夹   F5 开始   Esc 停止`，避免 `^+O` 这类容易被误读的 caret 写法；实际按键绑定保持不变（Ctrl+O 选文件、Ctrl+Shift+O 选文件夹）。
+- 符号纯 ASCII 化：预览/日志文案中的 × → x、→ → ->、⚠ → [!]，下拉菜单当前项前缀由 ✓ 改为 `[x] `；修复 ContextMenu 继承系统默认模板在左侧画出浅色图标列（白块）的问题：CtxMenuStyle 增加自定义 ControlTemplate（Border + ItemsPresenter），菜单现为黑底绿框两行干净选项。
+- 验证（隔离目录 D:/dsh/work/video/_gui_term_root，tools 指向 F 盘工具，未触碰队列与断点）：gui.ps1 Parser errors=0、UTF-8 BOM；-AutoSource tiny_test.mp4 -AutoUncheck 自动处理后输出 tiny_test_30fps.mp4（30 帧 @30/1，1.000s，校验通过）；默认勾选补帧时输出 tiny_test_120fps.mp4（120 帧 @120/1，1.000s，校验通过）；真实桌面截图确认终端风渲染正常；真实键盘 Space 打开帧率下拉菜单、Down+Return 选 60 fps 后按钮文字更新为 `60 fps [v]` 且 gui_settings.json 写入 BtnFps=60 fps；无脚本异常。
+- 预览图：D:/dsh/work/video/Chair_UI预览_ASCII终端风_20261218.png；备份：D:/dsh/work/video/_backup_scripts_20261218_gui6/gui.ps1.before_terminal（重写前）、_backup_scripts_20261218_gui5/gui.ps1.before_adonis。
+
+十六、2026-12-19 修复容器时长被字幕轨拉长导致的慢放（ICONIC BY MISTAKE 重跑）
+- 现象：ICONIC BY MISTAKE（2160x3840 30fps，545 帧）重跑成片 2419 帧 @120fps=20.158s，而源视频实际只有 18.166s（音频 18.227s），画面被拉慢约 11%，尾部画面拖过音频。
+- 根因：MKV 的视频流本身没有 duration 字段，ve.ps1 回退用了 format.duration=20.16s（被内封 WebVTT 字幕轨/容器拉长），effective fps 算成 545/20.16=27.03，倍率算成 4.4389，目标帧数算成 2419 而非 545×4=2180。
+- 修复（F:/Chao Fen/Chair/ve.ps1，备份 D:/dsh/work/video/_backup_scripts_20261219/ve.ps1.before_videodur）：视频时长优先取 video stream duration；缺省时扫描 v:0 的 packet pts_time/duration_time 求真实首末跨度（max(pts+duration)-min(pts)）；仍失败才回退容器时长。cropdetect 采样时长同步改用视频时长。日志会同时打印「视频X秒 容器Y秒」。
+- 验证/处理：ICONIC 重跑日志显示「源: 2160x3840 30fps 视频18.2s 容器20.2s」「补帧倍数 x3.99985」「targetFrames=2180」；扫描队列全部 29 个源，只有 ICONIC 容器与视频时长差超过 0.15s（+1.994s）。旧错速成片已移入 输出/_auto_shortest/quarantine/ICONIC_bad_speed_20261219_0719/；auto_state 中已从 done 移除并重新排队，原 Supernatural 断点保留，ICONIC 跑完后自动续跑 Supernatural。
+- 脚本 Parser errors=0，UTF-8 BOM 保留。
+十七、2026-12-19 傍晚 P0 修复：分块补帧边界卡顿、GPU 瞬态故障冷却、续跑时间戳精度
+- 分块补帧边界卡顿（旧版每个分块边界冻结 3~4 帧）：重写 ve.ps1 的 interp 分块循环。非末块输入多带下一源帧作为前瞻（s..e+1），RIFE 生成 round(inCount*ratioEff) 帧后只保留本块归属的 [round(s*ratioEff), round((e+1)*ratioEff)) 帧；末块保留到 targetFrames；拼接直接顺序复制各块 out，不再丢头部。旧版 w\cNNN 缓存（无 w\.rife_chunk_v2 标记）在 stage=interpolate 续跑时自动作废重算（保留 w\frames 不重抽；stage=superres/encode 已完成补帧的任务不受影响）。
+- GPU 瞬态故障防呆：每块 RIFE 前记录时间，若输出不足/exit 非 0 或黑帧率超阈值，自动读取 System 日志 nvlddmkm Event ID 153；新增事件则日志打印条数并冷却 60 秒后再重试，避免立即连续重跑继续撞 GPU 错误。块不完整/保留帧异常最多重试 4 次，黑帧分支最多 5 次，超过判停并保留现场。
+- 验证：合成 30fps→120fps 60 帧 2 秒测试分块跑通，边界帧差 119→120=0.875、120→121=0.213 无冻结平台，与整段单块 RIFE 参考逐帧 bit-identical；50fps→120fps 100 帧 4 块测试总帧 240 正确，边界无重复平台，平均绝对差 0.10。
+- 附带修复：1) 续跑源文件签名比较的 srcMtime（.NET Ticks ~6.39e17）经 JSON 往返丢精度，导致曾正常跑过的任务续跑误报“源文件已变化”；改为双精度差值 ≤20000 ticks（2ms）内视为同一源。2) 旧分块清理的 Get-ChildItem -Filter "c[0-9][0-9][0-9]" 在 Windows PowerShell 文件系统提供程序中不支持字符类，改为 -Directory | Where-Object Name -match "^c\d{3}$"，避免误建 v2 标记却跳过旧块。
+- 队列：17:26 起重新排队失败项（除源已不在盘的「搬运初音未来」保留 failed 外全部源存在项），runner PID 30596 之前的进程已停止；当前 runner 按队列顺序续跑。已知硬件层限制：RIFE 偶发 0xc0000005 与 nvlddmkm 153 为 GPU/驱动瞬态，脚本只做检测、冷却、重试与判停，不修改驱动/不重启机器。
+## 十八、2026-12-19 傍晚：Chair 升级第一批（前检 / 元数据 / 自动封面 / 软字幕 / 节拍质检 / 均衡档）
+- 前检 preflight.ps1：调用同目录 ffprobe 检查分辨率/帧率/VFR/容器与视频流时长差/视频流/音轨/内嵌字幕/HDR/10bit/色域/SAR/低码率等，给出目标规格建议与风险警告；支持 -Json / -OutFile。当前是独立脚本，尚未接入 GUI 与自动队列。
+- 成片元数据 sidecar：ve.ps1 在校验通过后自动写 <成片基名>.meta.json（chair.meta.v1：输出规格、码率、帧数/时长、源信息、实际处理参数、阶段耗时、分块大小、校验结果等），供图库/检索/回溯使用；写失败不影响成片。
+- 自动封面 chair_cover.ps1：从多个时间点抽帧按清晰度/曝光选出封面帧，底部渐变压暗，左上角克制标识（分辨率 · 帧率），右下角标题；默认输出 <成片基名>_cover.jpg，支持 -Time 手动指定、-Title/-Badge 自定义。已在 xiangchou_120fps 与 M96V1V3_120fps 实测；ve.ps1 校验通过后会自动调用（失败不影响成片）。注意自动选帧可能选中源本身烧录了字幕的画面，可手动 -Time 重选。
+- 软字幕导出 chair_subtitles.ps1：优先提取源内嵌文本字幕轨，其次读取同目录同名的 .srt/.vtt/.ass/.ssa，输出 <基名>.srt 与 <基名>.vtt（UTF-8 无 BOM，VTT 可直接给网页 <track> 使用）；无字幕时正常返回 present=false。已用内嵌英文字幕的 ICONIC 源实测提取 19 条；ve.ps1 校验通过后会自动调用。
+- 节拍质检 chair_qa.ps1：用 ffmpeg 解码并统计逐帧亮度差，报告 diff 均值/分位、连续低差异段（疑似冻结/重复帧）、有 sidecar 时的分块边界差异比值与异常点，输出 chair.qa.v1 JSON；静止/黑场画面属于合法低差异段，需结合画面判断。当前为独立按需脚本（未默认接入 ve.ps1，因为整段 4K120 分析耗时约与本片长 1.2 倍，如 81s 片约 100s）。
+- 自动队列均衡档：auto_shortest_first.ps1 新增 -Profile balanced/legacy/custom。balanced 为默认：TargetFps=120、4K 级源自适应不超分、Denoise=none、Color=none、TemporalDenoise=0、Cas=0、Dither=0（克制默认，无重滤镜）；legacy 复现旧的 heavy 降噪 + s-curve + 时域去闪6 + CAS0.15 + 抖动3；custom 完全按显式参数。已用 PlanOnly 验证两档参数。队列仍保持暂停、未自动启动；Telephone 等旧断点是在旧重滤镜参数下产生的，若续跑旧断点需用 legacy 参数或重新开始。
+- 本轮验证：合成片 320x180/2s 无音轨 + 同名字幕跑完整 ve.ps1 流程，自动写出 .meta.json / _cover.jpg / .srt / .vtt，verify 60 帧 30fps 2.000s exit=0；ICONIC 源内嵌字幕提取 19 cues；xiangchou 与 M96V1V3 实测封面输出；chair_qa.ps1 在小片与 5s 片段通过（全片 4K120 分析受速度限制，按需使用）。
+十九、2026-12-19 傍晚 封面/字幕/元数据收尾工具
+
+- 新增 chair_embed_subs.ps1：用 ffmpeg stream copy 把 SRT/VTT/ASS 转成 mov_text 字幕轨封装进 mp4/m4v/mov（不重编画面/音频），支持 -Language 与 -DefaultTrack。实测 1 秒测试片附加 mov_text(chi, default=1)，ffmpeg 可提取回完整 SRT。
+- 新增 chair_attach_cover.ps1：为 mp4/m4v/mov 以 stream copy 附加 JPEG 封面轨（mjpeg, disposition attached_pic=1, title=Cover），不重编主视频/音频/字幕；实测与原视频同时长且原字幕保留。
+- 新增 chair_finalize.ps1：对已有成片一键收尾——自动生成带标封面（chair_cover）、导出同目录侧挂字幕（chair_subtitles）、可选 -EmbedSubtitle / -EmbedCover 依次封装为 <base>_sub.mp4 / <base>_final.mp4，并输出 chair.finalize.v1 JSON。
+- 修复 chair_subtitles.ps1：侧挂字幕（尤其 VTT）统一经 ffmpeg 规范化为 SRT 后再生成 VTT，避免源字幕与输出同路径时 Copy-Item 自复制报错、以及 VTT 直接改名成 SRT 的格式错误。
+- 轻微校正（调色 soft 档）滤镜更新为 eq=contrast=1.05:brightness=0.0:saturation=1.06:gamma=0.985,colorbalance=rm=0.015:bm=-0.015:rs=0.01:bs=-0.01，减少对比/饱和度、去掉亮度硬拉，轻微暖白平衡；GUI 调色说明同步。
+- 验证：椅子测试片（960x720 H.264 1s，无音轨）+ 侧挂 clip.srt + 新封面 320x180，chair_finalize -EmbedSubtitle -EmbedCover 输出 clip_final.mp4（405885B），ffprobe 显示 h264 + mov_text(language=chi, default=1) + mjpeg(attached_pic=1)，时长仍 1.000s。
+- 说明：内嵌字幕为 mov_text 软轨，浏览器对 MP4 内嵌字幕开关支持有限，网页播放请用导出的 .vtt 外挂 <track>；自动选封面仍可能选到源画面自带烧录字幕的帧，可用 -Time 指定时间点。
+二十、2026-12-19 18:00 旧成片补跑评估工具
+
+- 新增 chair_legacy_scan.ps1：扫描指定目录（默认 E:\Video\Complete）所有视频，ffprobe 输出分辨率/帧率/帧数/视频时长/音轨时长/编码器/是否有 .meta.json，并标记 no_meta、audio_longer/video_longer、over_4096、fps_duration_mismatch、name_marked_bad。支持 -OutFile 输出 Markdown 报告或 -Json。
+- 实测扫描 E:\Video\Complete 共 62 个视频，7.8 秒完成：全部 62 个都没有 .meta.json（均为旧成片，无法自动核对参数）；audio_longer=1（◆衣装物理展示…_BAD加速版_50fps误按2倍.mp4，音轨比画面长 41.2s，已标记坏片）；name_marked_bad=1；over_4096=5（8K/超宽/高分辨率成片，需确认是否预期）。其余成片音画时长差均 ≤0.244s。报告保存于 D:\dsh\work\video\旧成片评估_20261219.md。
+- 说明：旧成片没有 sidecar 元数据，无法仅凭文件判断是否走过旧分块 RIFE 冻结 bug；对疑似 RIFE 补帧的成片可用 chair_qa.ps1 抽检节拍/冻结段。
+二十一、2026-12-19 18:05 GUI 前检接入、日志轮转与封面避字幕
+
+- gui.ps1 选择源视频时后台调用 preflight.ps1 -Json（按源路径/大小/修改时间缓存，不重复调用），把前检警告写入日志框，并在预览框追加「[!] 前检 N 条提示：首条摘要（详见日志）」。
+- gui.ps1 启动时 Rotate-BigLogs：若 输出 目录下的日志/调试文件超过 4MB，轮转为 .1（保留一份备份），避免日志无限增长。
+- chair_cover.ps1 评分加入底部 32% 区域高对比白字检测 TextRatio，并对字幕样式画面降权（最高 -92%），避免自动封面选到源烧录字幕帧；JSON 输出新增 textRatio。实测 xiangchou_120fps 自动选择从带字幕的 53.8s 改为干净的 71.8s（textRatio 0.0016）。仍可用 -Time 手动指定封面帧。
+- 验证：隔离目录复制脚本+tools 简化测试（320x180 30fps 1s）启动 GUI，5MB 旧 _gui_run.log 自动轮转为 _gui_run.log.1，新日志正常写入；输出 tiny_test_30fps.mp4 与 meta/cover/subtitles 收尾全部成功，console.log 无异常。
+二十二、2026-12-19 18:10 播放兼容副档 chair_compat.ps1
+
+- 新增 chair_compat.ps1：从主成片生成可选播放兼容副档 -Profiles（逗号分隔 1080p60 / 4k60），-Codec hevc|h264，-Cq 默认 24，-OutDir/-Base 可选，-Duration 可限制片段用于测试。
+- 视频使用 NVENC（hevc_nvenc hvc1 或 h264_nvenc High）编码，scale=目标宽高 force_original_aspect_ratio=decrease（保持竖屏/宽银幕比例，短边或长边适配 1920x1080/3840x2160）+ fps=60 + yuv420p + bt709 tag；音频直接 copy，保留时长/音轨；副档不重封装主档，主档 4K120 原样保留。
+- 共享封面/字幕：若主成片目录存在 <Base>_cover.jpg / <Base>.srt / <Base>.vtt，会复制为每个副档同名的 <副档名>_cover.jpg/.srt/.vtt。
+- 实测合成 3840x2160 30fps 1s 测试片：HEVC 输出 src4k_1080p60.mp4（1920x1080 60fps 60帧 1.000s）与 src4k_4k60.mp4（3840x2160 60fps 60帧 1.000s），H.264 输出 src4k_1080p60_h264.mp4（H.264 High 1920x1080 60fps 60帧），均带 AAC 音轨；封面与 SRT 复制到副档同名路径。注意参数 -Profiles 通过 -File 传数组时只会绑定第一个值，脚本已改为接收逗号分隔字符串（如 -Profiles 1080p60,4k60）；命令调用时请用逗号连接。﻿
+
+二十三、2026-12-19 晚间实验与多语字幕
+- 分块修复前后对比（3s 1080p 30→120fps）：旧版边界 3 个 0 帧差后跳变，新版连续；产物见 D:/dsh/work/video/Chair_分块修复前后对比_20261219.mp4 与帧差曲线。
+- GIMM-VFI 深测：540p ds0.5 热态 0.45–0.53s/帧、PSNR 30.20/32.17dB，优于 RIFE；1080p ds0.5 2.82s/帧 5307MB；ds1.0 8GB OOM；批量仍默认 RIFE。
+- 新增 chair_subtitles_multi.ps1 / chair_bilingual_subs.ps1 / chair_embed_multi_subs.ps1，支持多语字幕轨提取、双语合并与 mov_text 多软轨封装（未内置翻译）。
+
+
+二十四、2026-12-19 晚间：可选观感玩法
+- 新增 chair_looks.ps1：可选观感预览（clean/soft-glow/crt-lite/film-grain/sharp/deband），只输出短预览到 观感预览 目录，不修改原成片与 ve.ps1 默认输出。
+- 新增 可选观感玩法.md：记录 Shader Glass 外置工具（F:/Shader Glass，不打包）、BFI、VRR/帧节奏、环境光、RTX VSR/锐化/去带等可选玩法及代价。
+
+
+二十五、观感预设实测与校准（2026-12-19）
+- chair_looks.ps1 修正：soft-glow/crt-lite 先在 gbrp 下做 screen 混合去掉偏紫；crt-lite 从 2px/30% 黑线减到 4px/8% 黑线、PI/8 暗角、8% 晕光。
+- xiangchou 20–23s 实测：clean Y=78.13/edge=3.61；soft-glow Y=82.75(+5.9%)/SSIM 0.9823；crt-lite Y=71.33(-8.7%)/edge=7.77/SSIM 0.8668；film-grain edge=4.23/SSIM 0.982；sharp edge=3.99/SSIM 0.9874；deband SSIM 0.9893。
+- 详细报告 D:/dsh/work/video/Chair_观感预设实测_20261219.md，拼图 D:/dsh/work/video/Chair_观感预设实测_20261219.jpg。
+
+
+二十六、chair_inspect.ps1 — 一体化视频缺陷体检（2026-12-19）
+- 新增 F:/Chao Fen/Chair/chair_inspect.ps1（UTF-8 BOM，Parser errors=0）：单条 ffmpeg 解码链在缩略宽度（默认 320px，-MaxWidth 可调）上同时跑 blurdetect / blockdetect / scdet / signalstats + metadata 元数据；另跑音频 silencedetect/ebur128/astats。
+- 输出到 -OutDir（默认 <视频目录>/体检报告）：<base>_inspect.json（chair.inspect.v1）、<base>_inspect.html（内联 SVG 四联时间线 YAVG/YDIF(log)/blur/block + 指标基线表 + 提示表）、<base>_inspect_contact.jpg（可疑帧拼图，最多 -MaxSuspects 12 张，自动从 warn 区间取帧）。
+- 检测项：黑场（YAVG<=BlackY，默认18，>=0.15s）、疑似冻结（YDIF<FreezeDiff 默认0.12 持续>=4帧）、疑似模糊片段（blur 相对片内中位数阈值、>=0.2s）、块效应尖峰（block 相对中位数+MAD，info）、场景切换（scd>=SceneThreshold 默认18）、亮度突变（|ΔYAVG|>=40，info）、白位/黑位占比、音频整体响度/真峰值/静音区间（<-45dB,>=0.4s）、响度偏低/真峰值超 -0.1dBFS 提示。
+- 性能与限制：优先 -hwaccel cuda，失败回退 CPU；只分析缩略图，因此细节噪声/局部花屏/水印/字幕等仍需要结合拼图与其他工具确认；模糊/块效应为相对片内基线的启发式 suspect（低对比/摇镜/运动模糊/暗场景可能误报）；freeze 对静止镜头会报出低帧差区间，请在拼图确认。不修改视频。
+- 验证：合成 6s 640x360 30fps 片（1.0-1.5s 黑场、2.0-3.0s 冻结、3.5-4.5s gblur 模糊、4.5-5.2s 静音，AAC -14.5dBFS）：warn 4（black 1.00-1.53、freeze 1.00-1.53、freeze 2.00-3.03、blur 3.50-4.53），info 含亮度跳变与 silence 4.51-5.20；音频 integrated -22.0 LUFS/LRA 1.1/true peak -14.5；JSON/HTML(4 polylines+img)/contact sheet 均生成。真实片段 xiangchou 20-25s（1280x960）跑通：无 black/blur warn，3 个低帧差 freeze 疑似；audio -15.8 LUFS/true peak -4.3。
+- 用法（在 F:/Chao Fen/Chair 下或任意目录）：powershell -NoProfile -ExecutionPolicy Bypass -File "F:Chao FenChairchair_inspect.ps1" -Video "<视频.mp4>" -OutDir "<输出目录>" [-MaxWidth 320] [-NoContactSheet] [-Json]
+- 已知边界：不检查源/成品逐段 VMAF/SSIM（需源对照，尚未接入）、不检测局部水印/字幕/音频同步；QCTools 桌面工具可作外置参考但未打包。
+
+
+第二十七节 2026-12-19 局部区间修复 chair_repair.ps1
+- 新增 chair_repair.ps1：按关键帧对齐，仅重编码 [Start,End) 所在关键帧区间，前/后段流拷贝，原音轨拷贝；预设 deblur/deblock/denoise/sharpen/deband/light-restore，参数 -Video/-Start/-End/-Fix/-OutDir/-OutFile/-Cq/-Json。
+- 合成混质样片 6s/30fps/640x360 测试：区间外 t=0.5/5.5 帧 MD5 一致，音轨 MD5 一致，共180帧；全片/前段/尾段分支均通过。警示：滤镜不能凭空恢复严重模糊细节；deblur 在该样片 PSNR 27.77->28.14、SSIM .8978->.9009，其余预设主要提升边缘锐度或指标略降。
+- 限制：仅8bit yuv420p、av1/hevc/h264；只保留第一条音轨，字幕/额外音轨未保留；未自动从 chair_inspect 读区间。
+- 实验报告 D:/dsh/work/video/Chair_局部修复框架实验_20261219.md，对比图 D:/dsh/work/video/Chair_局部修复前后_20261219.jpg。
+
+
+第二十八节 2026-12-19 自动修复封装 + 批量体检
+- 新增 chair_repair_auto.ps1：读 chair_inspect 报告（或未给 -ReportJson 时自动先体检），将 blur_suspect→deblur、block_spike→deblock 区间自动合并并逐段调用 chair_repair；黑场/冻结/静音/亮度跳变不自动用滤镜修，写入 skipped 提示。参数 -Video -OutDir -OutFile -ReportJson -Cq -MaxSegments -MergeGap -DryRun -Json；schema chair.repair.auto.v1。
+- chair_repair.ps1 更新：拼接封装改为保留原视频第一条视频 + 全部音轨/字幕（-map 1:a? -map 1:s?）；测试 defect_clip 自动修复 success，输出 180 帧 5.967s 视频 + 原音轨 MD5 一致。
+- 新增 chair_inspect_batch.ps1：目录内视频逐个调用 chair_inspect，输出 inspect_batch_summary.json/.md（警告数/类型/报告路径）；支持 -MaxWidth -Limit -NoContactSheet -Json；在 _inspect_test 2 个样片测试成功。
+- 测试后清理：_inspect_test/_batchtest、自动修复中间文件等。
+
+---
+
+## 二十九、自动语音识别字幕（ASR，2026-12-19）
+- 环境：F:/Chao Fen/Chair/tools/asr/venv（Python 3.13，faster-whisper 1.2.1 + ctranslate2 4.9.4 CUDA + nvidia-cublas/cudnn/cuda-runtime cu12）。模型：tools/asr/models 下 small 与 large-v3-turbo（已下载，可离线用）。
+- chair_asr.py：faster-whisper 助手；读取 PowerShell 抽取的 16k 单声道 WAV（numpy 直接解码，绕过 PyAV 19 与 faster-whisper 不兼容）；自动把 venv 内 nvidia/*/bin 加入 DLL 搜索路径；CUDA 失败自动改 CPU int8；输出 SRT/VTT/JSON。
+- chair_asr_subs.ps1：-Video -OutDir -Base -Python -Model(默认 large-v3-turbo，可 small) -Language(auto/zh/en/...) -Task(transcribe/translate；translate 仅转英文) -Device(auto/cuda/cpu) -ComputeType -BeamSize -NoVad -InitialPrompt -OutSrt -OutVtt -Json；输出 <Base>.<lang>.srt/.vtt，schema chair.asr.v1。
+- chair_subtitles_multi.ps1 新增 -Asr -AsrModel -AsrPython -AsrDevice -AsrLanguage：仅当内嵌/侧挂文本字幕都没有时自动调用 ASR；已有字幕不重复识别。
+- ve.ps1 新增 -AsrSubs -AsrModel（成片收尾若启用则走 chair_subtitles_multi.ps1 -Asr，否则保持原 chair_subtitles.ps1 逻辑）；已用 8 秒英文 TTS 样片跑通成片自动产出 .en.srt/.vtt 与 .meta.json/_cover.jpg。
+- 验证：系统 TTS 中文/英文语音（large-v3-turbo，cuda int8_float16）：中文识别 zh 概率 0.9985，2 段与原文一致；英文 en 概率 0.9995，2 段一致；small cuda 英文、small CPU int8 英文均通过（8.4s 语音 CPU 约 10.6s）；多语字幕脚本 -Asr 自动产出 zh 字幕并通过。
+- 限制：未内置非英语翻译（Whisper translate 仅到英文）；词级时间戳未做；音乐/无人声会触发 VAD 过滤或误判语言（可用 -Language 强制）；首次加载 large-v3-turbo 约 20 秒/进程；转写长片需较长时间。
+- 常用命令：`powershell -NoProfile -ExecutionPolicy Bypass -File "F:\Chao Fen\Chair\chair_asr_subs.ps1" -Video "成片.mp4" -Model large-v3-turbo -Json`；或在 ve.ps1 加 `-AsrSubs -AsrModel large-v3-turbo`。
+
+
+## 第三十节 2026-12-19 晚：GUI 接入自动字幕开关与换封面（可选，不改成片默认）
+- GUI 队列栏新增「自动字幕」(CkAsr) 开关：勾选后主流程启动参数追加 -AsrSubs -AsrModel large-v3-turbo；仅当源内嵌/侧挂都没有文本字幕时调用 ASR，结果写入成片目录 <成片名>.<lang>.srt/.vtt；设置随 gui_settings.json 保存。
+- GUI 队列栏新增「换封面」按钮：依次选成片与图片，调用 chair_set_cover.ps1，把新封面写到同目录 <成片基名>_cover.jpg（覆盖旧封面）；如另有媒体库缩略图路径，可用 chair_set_cover.ps1 -ThumbPath 显式写回。
+- 约定：成片完成时 ve.ps1 已自动生成并写入 <成片基名>_cover.jpg 作为默认封面/缩略图；因此不需要预先配置媒体库路径，换封面只需覆盖该约定文件；外部媒体库若使用独立缩略图缓存，再以 -ThumbPath 指向该路径即可。
+- 验证：隔离目录用小段英文 TTS 测试，gui_settings.json 预设 Asr=true，-AutoSource -AutoUncheck 端到端 exit=0，输出 tiny_asr_30fps.en.srt/.vtt（2 cues 识别正确）、meta.json、_cover.jpg；console.log 无错误；GUI 语法 Parser errors=0。
+
+
+## 第三十一节 2026-12-20 早：GUI 打开即显示自动队列进度
+- 背景：自动队列由独立 runner 进程运行（auto_shortest_first.ps1），此前 GUI 只跟踪自己启动的任务，打开窗口时看不到队列进度。
+- 修改 gui.ps1：新增 Get-AutoQueueInfo（读 输出\_auto_shortest\status.json 与 runner.pid，确认 runner 存活且状态为 running/waiting）；新增 Update-AutoLog 与 Update-AutoQueueUi；启动时立即刷新一次并启动 1.5 秒 DispatcherTimer 持续监控。
+- 效果：打开 GUI 且没有本窗口任务时，队列区显示 `[AUTO] 当前项/总数 文件名 · 自动队列处理中` 与累计完成/失败/状态；状态行与进度条实时显示当前任务阶段（拆帧/补帧 块数/切点检测/超分帧数/编码帧数与 ETA），日志框持续追加当前任务日志；关闭窗口不影响队列，队列结束后自动提示结束。
+- 验证：隔离环境模拟外部 runner 运行中启动 GUI，界面立即显示 [AUTO] 3/25、状态行 `[自动队列 3/25] 补帧 0/28 块 2%`、实时日志；console 无异常；Parser errors=0。实际进度计算使用真实任务目录的 w 分块/帧文件。
+
+三十二、2026-12-20 金标封面重做与 Complete 批量内嵌
+- 采用用户提供的金标素材（F:/Chao Fen/Chair/assets/badges/：4k_120_gold_t.png、4k_uhd_gold_t.png、4k_hdr_ultrahd_t.png、hires_audio_t.png），自动按分辨率/帧率/HDR/音轨选择：4K120 用 4K+120 金标，4K60 用 4K UHD + 60 FPS 小标，非 4K 或自定义 -Badge 走金色 Lockup；Hi-Res 音频标仅在采样率≥88.2k/位深≥24bit/无损编码时显示。
+- chair_cover.ps1 按封面设计规范调整：封面只保留画面与左上角金标（按要求去掉片名与底部渐变；-Title 参数保留但不再绘制）；帧评分新增底部 32% 高对比亮像素字幕惩罚，以及左上/左下区域（金标与标题位置）繁忙度惩罚；抽帧前检/封面避让/右下角留空。保留 -Time 指定抽帧。标题相关旧参数不再产生画面文字。
+- 批量结果：E:/Video/Complete 的 61 个成片全部重新生成金标封面并内嵌进视频（stream copy attached_pic，不重编码）；BAD 加速版文件无封面不处理；2 个原 .mov（7分之8.mov、EXPO 16th PV.mov）因 MOV 容器无法保留 attached_pic，已无损转封装为同名 .mp4 并内嵌金标封面，时长分别 198.809s / 212.347s 保持不变；散落 _cover.jpg 全部清零，目录现为 62 个视频 + 62 个 .meta.json，无临时文件。
+- 批量工具在 D:/dsh/work/video：_regen_covers.ps1（并行重生成封面）、_merge_covers.ps1（校验 attached_pic 与时长后替换原片并清散图）、_gold_pipeline.ps1（串联生成+内嵌）；日志 _gold_pipeline.log、_regen_covers.log。
+
+第三十三节 2026-12-20 成片自动内嵌封面 / 日志编码修复 / 重复视频核对
+1) 封面自动内嵌：ve.ps1 在生成 <成片名>_cover.jpg 后调用 chair_attach_cover.ps1 将封面作为 attached_pic 内嵌回成片（临时 .embedtmp.mp4 验证后覆盖原成片），成功后删除 sidecar 封面；失败保留 sidecar，不影响成片；已用合成片实测通过（输出流：hevc 主视频 + aac + mjpeg attached_pic=1，sidecar 已移除）。旧 worker 已完成的 NEMONEMO 成片已手动补内嵌；当前 #4 由后台 watcher 在旧 worker 结束后补内嵌。
+2) 日志乱码修复：auto_shortest_first.ps1 与 ve.ps1 启动/调用子进程前强制 [Console]::OutputEncoding=936（GBK），避免收尾脚本改 UTF-8 导致下一任务日志被按 GBK 误解码；被破坏的 0004 日志由后台 watcher 结束后备份 .mojibake.bak 并尝试逆向修复。
+3) 重复视频核对：Change(25) 与 换源(206→198) 确认 7 组同内容（保留 Change 原盘，换源 H.264 转码移入 E:\Video\重复视频核对_20261220）；换源内部罗恩 S2 4K60 与 S3 1080p60 同源（灰度相关 0.9994-0.9999），保留 S2 4K60，S3 移入 08_罗恩_换源内部重复；Change 固定镜头 Monitoring 与罗恩无关。非重复同歌不同投稿对照图见核对文件夹。
+
+第三十四节 2026-12-20 手作质检工具：自动查重 + 补帧/超分伪影雷达（离线只读）
+1) chair_dupe_scan.ps1（自动重复扫描/片库指纹雏形）
+- 用法：powershell -File "F:\Chao Fen\Chair\chair_dupe_scan.ps1" -Paths "E:\Video\Change;E:\Video\换源" -OutDir "D:\dsh\work\video\_dupe_report" [-Recurse] [-DurationTol 1.2] [-Threshold 0.80] [-SearchWindow 0.5]
+- 原理：ffprobe 取时长/宽高/fps/编码/码率；只对时长差≤DurationTol 且宽高比接近的候选对先做中点帧粗筛（-CoarseThreshold 默认 0.45，0 可关；同一个文件的中点帧只抽一次并缓存），粗筛通过后再用 ffmpeg 抽 25%/50%/75% 三处 32x32 灰度帧，对另一文件做 ±SearchWindow 秒时间搜索取最大 Pearson 相关，三帧均值≥阈值判同内容；并查集合分组。
+- 保留推荐排序：分辨率像素降序→fps→编码（av1>hevc>vp9>h264>mpeg4）→比特率→文件大小；输出 dupe_scan.json（schema chair.dupe_scan.v1）与 dupe_scan.md（[保留]/[重复]）。不移动、不删除任何文件，仅报告。
+- 实测：对 E:\Video\重复视频核对_20261220 递归扫描 16 个文件（119.5s）识别 8 组重复：DayAfterDay 0.803、FreelyLong 0.992、FreelyShort 0.992、Magnetic 1.000、残響 0.984、Magical 0.981、BRS 1.000、罗恩 0.999；8 组 [保留] 推荐与人工核对完全一致（Change 原盘 7 组 + 罗恩 4K60）。报告存 D:\dsh\work\video\_dupe_auto_test\dupe_scan.md。
+- 局限：高动态动作视频（如 DayAfterDay）相关度天然偏低（~0.80）；同歌不同 MMD 投稿可能低相关，阈值按需调整。
+2) chair_vfi_qc.ps1 + chair_vfi_qc.py（VFI/SR 时序伪影雷达）
+- 用法：powershell -File "F:\Chao Fen\Chair\chair_vfi_qc.ps1" -Video "成片.mp4" -Out "报告目录" [-SampleWidth 160] [-Start 0 -End -1] [-Json]；底层用 tools\asr\venv 的 Python+numpy 和 ffmpeg，不占用 GPU，只读不修改视频。
+- 检测：duplicate_run（连续近似帧/补帧失败）、freeze（冻结≥0.5s）、flash_or_ghost_frame（孤立亮度尖峰/疑似残影闪帧）、motion_jerk（单帧运动跳变）、sharpness_drop（相对局部基线持续模糊/锐度塌陷；已排除黑场/极暗低纹理帧，避免把黑场重复报成模糊）、black_run、场景切换候选；输出 <名>_vfi_qc.json（schema chair.vfi_qc.v1）与 .md 带时间码。阈值可用 -Extra "--dup-threshold 0.15 --blur-ratio 0.55 --flash-ratio 4" 调。
+- 实测：合成缺陷片（黑场1.0-1.53s、冻结2.03-3.03s、gblur模糊3.5-4.5s）检出 black_run 1.0s/0.53s、freeze×2、sharpness_drop 3.5s 1.03s；合成 VFI 片（复制5帧+单帧白闪+gblur 10帧）检出 duplicate_run 0.5s/0.13s、flash_or_ghost_frame 1.033s（亮度跳变131.8）、sharpness_drop 1.667s/0.33s。报告存 D:\dsh\work\video\_vfi_qc_test\。
+- 说明：灰度缩样代理指标，给出可疑时间码供人复核/重跑；不直接替代 chair_inspect.ps1 与目视抽检；后续可按事件时间码接入局部重补帧/修复流程。
+3) 用户 m05793 明确表态：字幕字体隶书/行书/中宋等审美取舍暂时次要，先推进上述质检/查重功能。
+
+第三十四节补充 2026-12-20：
+1) chair_dupe_scan.ps1 现已带持久化帧缓存（默认 F:/Chao Fen/Chair/cache/dupe_frames.json，键=路径+大小+mtime，-NoCache 可禁用，-CacheFile 可改路径）：重复扫描同一批文件时不再重新抽帧；输出增加 CACHE= 行。中点帧粗筛 -CoarseThreshold 0.45 保留。
+2) 新增 chair_subtitle_qc.ps1 + chair_subtitle_qc.py（字幕质量体检，离线只读，使用 tools/asr/venv 的 Python 标准库）：
+- 用法：powershell -File "F:\Chao Fen\Chair\chair_subtitle_qc.ps1" -Subtitle "字幕.ass|.srt|.vtt" [-Video "成片.mp4"] [-Out 报告目录] [-Json]
+- 检查：时间倒置/零时长/负时间、同风格重叠（ASS 分层/不同样式重叠记为 info）、超出视频时长、空字幕、过短字幕(<0.35s)、阅读速度>10字/秒、长行(>44字)与超过3行、ASS 字体是否已安装（查 Windows 字体注册表）、用内置最小 OpenType cmap 解析检查缺字（含回退字体对缺字的检测，支持 TTC/OTF/TTF、cmap format 4/12）。
+- 实测：四幕合并 combined.ass（1332 条）检出 2 种未装字体（方正隶二简体、华文行楷）、11 处重叠、6 条高语速、缺字 0（回退检测无缺字）；合成 SRT（时间倒退、重叠、超速、4行、emoji 😀 与扩展区 𠀀）全部检出：零时长1、重叠1、超速2、多行1、缺字2。报告存 D:/dsh/work/video/Chair_工具实测_20261220/。
+- 局限：字幕与语音时间轴偏移未做强制对齐（只查字幕自身时序与可读性）；字体审美取舍暂不做。
+
+第三十四节补充（续）2026-12-20：
+1) chair_dupe_scan.ps1 帧缓存实测：对 E:/Video/重复视频核对_20261220（16 文件）冷跑 2 分 14 秒（10:55:24→10:57:38）识别 8 组、保留推荐与人工核对一致；同一批文件第二次跑命中缓存耗时 3.2 秒，结果 8 组/保留项完全一致，缓存文件 200,948 字节（F:/Chao Fen/Chair/cache/dupe_frames.json）。
+2) chair_repair_auto.ps1 新增 -VfiJson <*_vfi_qc.json>：可直接读取 VFI 质检报告，映射 sharpness_drop(≥0.15s)→deblur，blur_suspect→deblur、block_spike→deblock；duplicate_run/freeze/flash_or_ghost_frame/motion_jerk/black_run 等明确列为 skipped 并给出原因（不自动用滤镜硬修）。实测合成缺陷片：干跑只选 3.5–4.53s 模糊段、跳过 black_run/freeze；实际执行成功产出 defect_clip_autorepaired.mp4（829,613 字节，3.5..6s 关键帧对齐局部重编）。用法：chair_repair_auto.ps1 -Video 成片.mp4 -VfiJson 报告_vfi_qc.json [-DryRun] [-Json]。
+3) 上述测试报告已归档 D:/dsh/work/video/Chair_工具实测_20261220/。
+第三十四节补充（续二）2026-12-20：
+4) VFI 质检阈值校准（ chair_vfi_qc.py ）：新增 --dup-min-seconds 0.10、--flash-luma 18.0、--blur-min-seconds 0.35、--black-min-seconds 0.25；duplicate_run 段长按秒过滤；flash 增加前后帧孤立条件；motion_jerk 提高阈值并保留亮度约束；black_run 排除片头片尾 2 帧。真实成片对比（旧→新）：Silvia 44s dup19/black2/flash3/jerk2→duplicate_run 1（4.517–4.642s，0.125s，抽帧确认是 USS Silvia 静态片头文字卡，非伪影）；Foul tarnished 20.9s jerk4/flash1/sharp1/dup1→clean；Lain@ 原 122.7s→现 118.5s black1/flash1/dup3/jerk1→flash_or_ghost_frame 1（6.95s，抽帧确认是原动画绿色闪光转场）；合成缺陷片 defect_clip 仍检出 black_run 1、freeze 2、sharpness_drop 1（召回未降）。报告归档 Chair_工具实测_20261220/VFI真实成片校准_新阈值/。
+5) 字幕-语音对齐：新增 chair_subtitle_align.ps1 + chair_subtitle_align.py（faster-whisper small 等模型生成语音段，与 ASS/SRT/VTT 做时间覆盖/偏移搜索，不直接改原字幕；-ShiftOut 可输出平移版；-Json 输出结构化结果）。参数：-Video -Subtitle -OutDir -Python -Model small -Language auto -Device auto -ComputeType auto -ShiftOut -Json。warning 条件：abs(bestShift)>=0.35s 且 scoreBest-score0>=0.08 且相对提升>=0.10；coverage<0.35 报 low_speech_alignment；无语音 verdict unknown。中文 TTS 实测：正确字幕 bestShift 0.0、coverage 1.0、ok；人为平移 +1.5s 的字幕 → bestShift -1.5、scoreAtZero 0.6231→scoreAtBest 1.0、warning(timeline_shift_suspected)；CPU small align 约 23s。测试说明归档 Chair_工具实测_20261220/字幕对齐_测试/。
+6) 全库自动查重（chair_dupe_scan.ps1 -Paths "E:/Video/Change,E:/Video/换源" -Recurse -OutDir D:/dsh/work/video/_dupe_full_scan）：222 个文件 → 15 组同内容重复（相似度 0.940–1.000），人工复核并整理到 E:/Video/重复视频核对_20261220/09–23（每组 A 保留复制件 + B 重复副本 + 来源.txt）。Change 仍 25 个（原件未动）；换源 198→183（移出 15 个重复副本：14 个换源内部重复 + 1 个 Change/换源 跨目录重复）。关键人工纠正：Catch the Wave 自动排序误选 r_frame_rate=144 的 H264 SDR 8bit 版，实际两版均 9808 帧/72fps（H264 版 r_frame_rate 标 144 但 avg 72），已改为保留 HEVC Main10 HDR10+ 10bit 4K/FLAC 96k/24bit 版。其余保留项为用户既有原则：4K 优先、原盘/高码率/高帧率优先、完全同大小副本保留正式名版本。结果另存 Chair_工具实测_20261220/全库自动查重_15组_整理结果.txt 与 全库查重_222文件_dupe_scan.json/md。
+7) 仍待做：把查重/质检/字幕对齐统一入口接入 GUI（当前仍需命令行运行脚本）；字幕强制逐句对齐（现为整体偏移检测）。
+
+
+## 第三十五节 2026-12-20 瘦身盘点 / 安全清理工具 / 奇异输入加固
+
+### 1) 盘点与已做的清理
+- 体积大头：输出/ 历史产物与队列 w 分块缓存（最大）；tools/asr 约 4.3 GB（small 与 large-v3-turbo 两个模型 + venv，ASR 功能实际在用）；tools/ffmpeg 约 193 MB；tools/realesrgan-ncnn 约 95 MB；tools/rife 约 18 MB；ascii/msys64 约 765 MB。均为功能所需或大库数据，本轮不删。
+- 已安全删除：输出/_auto_shortest/quarantine 下 3 个旧隔离产物（ICONIC_bad_speed 115.8 MB、衣装物理展示…7.5 GB、固定镜头モニタリング…23.1 GB），共释放 30,724.3 MB；删除前把各 .state.json 归档到 D:/dsh/work/video/_chair_cleanup_archive_20261220/。
+- 同时归档并删除未被引用的 assets/badges 原图/预览、空 assets/badge_src、根 __pycache__、根 ssim.log、根 gui_run.log（副本在 D:/dsh/work/video/_chair_cleanup_archive_20261220/）；保留 输出/_gui_run.log、_gui_err.log、_gui_dbg.txt、_gui_sources.txt（gui.ps1 仍在用）。
+- 未动队列：runner/worker 与 输出/ 下 9 个有 .state.json 的未完成任务 w 缓存完整保留（auto_state.activeBases 当前 20 个，均可续跑/恢复；不要把这些目录当垃圾删）。
+
+### 2) 新增安全清理脚本 chair_cleanup.ps1
+- 默认只演练不改动；加 -Apply 才删除。只清：隔离区旧产物（quarantine，默认超过 24h 且不匹配 activeBases）、Chair 根 __pycache__、旧 *.embedtmp.mp4/*.tmp.mp4/*.partial.mp4（同样受时间阈值保护）；删除隔离目录前先归档 .state.json 到 输出/_auto_shortest/quarantine_states/。
+- 永不删除任务目录、w 分块缓存、未完成断点；-IncludeTaskSizes 可额外统计各任务 w 体积（大目录会慢）；-Json / -ReportPath 输出 chair.cleanup.v1 报告。实测：沙盒里旧隔离产物被删且状态归档、活动 base/新临时文件保留；真实输出目录只读演练 exit0（0.6s，候选 0 个，runnerAlive=True，activeBases=【MMD】Magnetic）。
+- 用法示例：powershell -NoProfile -ExecutionPolicy Bypass -File "F:\Chao Fen\Chair\chair_cleanup.ps1"（演练） / 加 -Apply（执行）。
+
+### 3) 奇葩输入测试发现并修复的 Bug
+- Bug A（Unicode 控制台崩溃）：chair_subtitle_qc.py 遇到含 𝄞/𠀀 等非 BMP 字符的字幕并打印 JSON 时抛 UnicodeEncodeError: 'gbk' codec can't encode character ...，exit1。已为 chair_subtitle_qc.py、chair_vfi_qc.py、chair_subtitle_align.py、chair_asr.py 加 sys.stdout/stderr.reconfigure(encoding='utf-8', errors='replace')；复测「乱码 [a] 'b' & %s.ass」exit0。
+- Bug B（单帧/短于一秒封面崩溃）：chair_cover.ps1 抽帧时 ffmpeg mjpeg 的 "Non full-range YUV is non-standard" 警告在 $ErrorActionPreference=Stop 下变成终止错误；已加 -strict unofficial、调用处临时切 Continue 并恢复，且时长<2s 时把 t=0 加入候选。复测 oneframe.mp4（64x64 一帧）封面 exit0，普通视频回归 exit0。
+- Bug C（含 % 的路径导致 ve.ps1 只拆出 1 帧却 exit0 显示成功）：ffmpeg image2 会把输出模式里的 % 当格式符；目录名含 % 时 f%06d.jpg 模式失效。已修复 ve.ps1 三处：拆帧输出 $imgOut 对 framesDir 的 % 转义为 %%、编码/黑帧检测输入的序列模式对目录 % 转义为 %%。复测「weird2 % [a] 'b' & 🎬.mp4」：无补帧 60 帧/2s 正确、30→120 RIFE 240 帧/2s 正确（verify 均通过，输出目录与文件名的 emoji/引号/&/% 均保留）。
+- Bug D（64x64 等极小源硬编码 -22 裸错）：NVENC HEVC 最低约 144x144，过小源以前会先拆帧再失败留垃圾；现在 ve.ps1 probe 后直接友好跳过：[skip] 源分辨率 64x64 过小：NVENC HEVC 编码器最低约 144x144...，报告记 FAIL/probe，新建的任务目录自动移除。清理后 exit1 属预期（报告含失败项）。
+- 已知非 Bug：dupe_scan 对 ≤1s 文件返回 0 组属设计过滤；zero/fake/truncated/audio_only 由 ffprobe/preflight 拦截；test源码 ≤1s 测查重用例需用 >1s 素材。
+- 测试证据留在 D:/dsh/work/video/_edge_tests 与 D:/dsh/work/video/_cleanup_test（按此前约定，不擅自删除评测/测试目录）。
+第三十六节 2026-12-20 隔离区瘦身源头 / GUI 工具箱统一入口
+
+- 隔离区源头（auto_shortest_first.ps1）：以前 QUARANTINE 会把整个旧任务目录（含数十 GB 的 w 分块缓存与半成品）Move 进 quarantine；现改为只复制轻量文件（.state.json、*.meta.json、*.txt/*.log、*.srt/*.vtt、*_cover.jpg）到 quarantine/<base>__<时间>/，写 _quarantine_note.txt，然后删除旧目录（巨量 w 随之释放）。仍保留原语义：只处理不在 activeBases 的旧状态目录，首次运行日志显示 QUARANTINE_OLD_STATE_LIGHT。沙盒 PlanOnly 验证：旧目录 w/big.bin 与旧 mp4 被清理，quarantine 只留 .state.json + 旧报告 + 说明，plan 正常。
+- GUI 工具箱（gui.ps1）：选择文件/选择文件夹旁新增「工具箱 [v]」下拉，统一入口含：清理演练（仅报告）、清理执行（Yes/No 确认框，调用 chair_cleanup.ps1 -Apply）、递归查重扫描（选文件夹，输出到 cache/dupe_scan_时间）、成片体检 chair_inspect、VFI/SR 时序伪影雷达 chair_vfi_qc、字幕质检 chair_subtitle_qc、字幕-语音对齐 chair_subtitle_align、兼容副档 chair_compat、观感预览 chair_looks(crt-lite)。后 7 项在新控制台窗口运行（-NoExit），完成后保留输出供查看。
+- GUI 子进程调用修复：Invoke-ChildCapture 改用 Start-Process + -RedirectStandardOutput/Error 临时文件读取（并处理空 stderr 的 null 引用）；换封面按钮同样改用此方式，避免在管道中调 powershell.exe 的「无法在管道中间运行文档」环境差异；清理演练在真实 GUI 日志框验证输出：候选 0 项 / 0 MB；runnerAlive=True；活动任务 1 个（未删除任何文件）。
+- gui.ps1 新增隐藏测试参数 -NoSingleInstance（仅隔离测试用，正常启动仍受单实例互斥锁保护）；修复过测试模式下误把 $ChairRoot/$OutRoot/Quote-Arg 包进该 if 块的问题。文档更新与其余脚本 Parser 校验 errors=0。
+- 队列未受影响：runner 6132 / worker 8764 运行中（11:58 为 #7/25 Magnetic 编码阶段）；失败项留待队列结束后处理。
