@@ -227,3 +227,13 @@
 - GUI 子进程调用修复：Invoke-ChildCapture 改用 Start-Process + -RedirectStandardOutput/Error 临时文件读取（并处理空 stderr 的 null 引用）；换封面按钮同样改用此方式，避免在管道中调 powershell.exe 的「无法在管道中间运行文档」环境差异；清理演练在真实 GUI 日志框验证输出：候选 0 项 / 0 MB；runnerAlive=True；活动任务 1 个（未删除任何文件）。
 - gui.ps1 新增隐藏测试参数 -NoSingleInstance（仅隔离测试用，正常启动仍受单实例互斥锁保护）；修复过测试模式下误把 $ChairRoot/$OutRoot/Quote-Arg 包进该 if 块的问题。文档更新与其余脚本 Parser 校验 errors=0。
 - 队列未受影响：runner 6132 / worker 8764 运行中（11:58 为 #7/25 Magnetic 编码阶段）；失败项留待队列结束后处理。
+====================================================
+第三十七节 2026-12-20 工程化基线（P0）落地
+====================================================
+1. 仓库初始化：F:/Chao Fen/Chair 建立 Git 仓库（分支 main），提交 56 个受控文件，标签 v0.9.0；忽略 输出/、cache/、gui_settings.json、tools/、ascii/、日志与临时文件（tools/ascii 约 5GB 第三方组件不进 Git）。
+2. 新增文件：VERSION（0.9.0）、README.md、CHANGELOG.md（Keep a Changelog 格式，历史流水仍保留在本文件）、.gitignore、.gitattributes（*.ps1 -text 保护 BOM/原始字节）。
+3. 新增 lib/ChairVersion.ps1：完整 SemVer 2.0.0 解析、比较、新旧判断（预发布、构建元数据、数字/字母数字标识、前导零拒绝；比较用 BigInteger 防大数溢出）。
+4. 新增 tests/：ChairVersion.Tests.ps1（官方优先级样例、非法版本、构建元数据忽略、大数、1.0.0-1 < 1.0.0-alpha 等）+ Baseline.Tests.ps1 + fixtures/semver_cases.json；本机 CurrentUser 安装 Pester 6.3.0 与 PSScriptAnalyzer 1.25.0。
+5. 新增 scripts/dev-check.ps1：检查基线文件、VERSION/CHANGELOG 一致性、全部受检 .ps1 UTF-8 BOM 与 Parser 0 错误、PSScriptAnalyzer（Error 阻断/Warning 统计）、Pester（需 5+）；失败返回 1。首次实测 9 tests passed，205 条 Warning 仅告知；故意注入无 BOM+语法错误的坏脚本时正确报 3 项失败并返回 1。
+6. 版本可见性：gui.ps1 启动日志增加「Chair 版本 v0.9.0」（隔离 GUI 测试 PID 5788 截图确认）；ve.ps1 报告增加「Chair 版本: v0.9.0」（2 秒 320x240 含音轨样片回归 exit 0，60 帧 @30fps，封面正常内嵌）；真实 GUI 已重启为 PID 1484，正常显示自动队列 #9/25 ワールドイズマイン（CPK! Remix）实时进度，队列 runner 6132 与 worker 5820 未受影响。
+7. 备注：ve.ps1/gui.ps1 仅增加版本读取与一行显示，不改处理逻辑；P1 将做 core/components/data 路径分层、release.ps1 与更新/回滚。
