@@ -265,3 +265,9 @@
 3) 新增 Add-LogBoxText：统一追加并 ScrollToEnd；LogBox 超过 160000 字符时裁到约 120000 字符（按行首对齐），防止长期运行内存/布局膨胀。
 4) 保留原 Log() 行为；切换任务/队列结束时重置计数。
 验证：隔离 GUI（-NoSingleInstance）用 380 行假日志并模拟写入方持续占用文件，初始显示末 60 行；每 3 秒只增加约 10 行/430 字符（与写入一致），Responsive=True、CPU≈1.2s；追加 3000 行突发后 LogBox 自动裁剪到 119964 字符 / 1538 行，仍响应；真实 GUI 重启为 PID 18184，日志显示 50 行 [interp]、CPU 1.16→1.39（8 秒）、Responding=True，状态停止在 #11/25 Night Fever 第 48 块继续推进；runner 5444 / worker 18316 未被重启。
+
+
+第三十九节补充 2026-12-20 17:35 GUI 进度百分比/ETA 显示修复（用户以为又卡死）
+核查：GUI 进程 18184 实际 Responding=True、日志持续刷新到最新行，worker 18316 与 runner 5444 正常，队列 #11/25 Night Fever 已推进到第 119∖122/181 块（约 36 秒/块）；真正问题是显示误导：Update-Progress 的补帧阶段固定只占总进度 0.02..0.57，导致 119/181（66% 块）时显示 38%；且 ETA 平滑在每次 Tick 都把完成块数为 0 的 1.5 秒当瞬时速率 0 衰减，EtaRate 被乘成接近 0，ETA 变成 674 小时。
+修复（gui.ps1）：① 从 state.paramsKey 判断第 2 字段 superRes 是否为 none；无超分时补帧进度权重 0.83（0.02..0.85），cutfix=0.86；有超分保持 0.58/cutfix=0.60。② ETA 改为只在 units 增加时更新速率（dt 为距上次完成块的间隔，含冷却等待时间），不再在无进展的 Tick 上把速率衰减；速率 0 时不显示 ETA；超过 7 天的异常 ETA 不显示。
+验证：隔离 GUI 用 119/181 完成块+无超分 state.paramsKey：Status 显示 `补帧 119/181 块 57%`（旧逻辑 38%）；模拟追加 3 个 .done 后显示 `补帧 122/181 块 剩约 4 分 58%`，不再出现 674 小时；真实 GUI 重启为 PID 1824，UIA Status=`[自动队列 11/25] 补帧 122/181 块 58%`，CPU 8 秒约 1.3s、Responding=True，日志连续显示 17:36 最新 [interp]；runner 5444 / worker 18316 未受影响。

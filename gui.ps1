@@ -1426,6 +1426,11 @@ function Update-Progress {
     try { $st = Get-Content -LiteralPath $stateFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return }
     if (-not $st) { return }
     $stage = [string]$st.stage
+    $hasSuper = $true
+    if ($st.PSObject.Properties['paramsKey'] -and [string]$st.paramsKey) {
+        $pkParts = @([string]$st.paramsKey -split '\|')
+        if ($pkParts.Count -gt 1 -and [string]$pkParts[1] -eq 'none') { $hasSuper = $false }
+    }
     $frac = 0.0; $label = $stage; $units = 0.0; $totalUnits = 0.0
     switch ($stage) {
         'extract' { $frac = 0.02; $label = '拆帧' }
@@ -1434,11 +1439,14 @@ function Update-Progress {
             $done = 0
             if (Test-Path -LiteralPath $w) { $done = @(Get-ChildItem -LiteralPath $w -Directory -EA SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName '.done') }).Count }
             $total = [int][math]::Ceiling([double]$st.srcFrames / [double]$st.chunkSize)
-            if ($total -gt 0) { $frac = 0.02 + 0.55 * ($done / [double]$total) }
+            if ($total -gt 0) {
+                $interpWeight = if ($hasSuper) { 0.58 } else { 0.83 }
+                $frac = 0.02 + $interpWeight * ($done / [double]$total)
+            }
             $label = ("补帧 {0}/{1} 块" -f $done, $total)
             $units = [double]$done; $totalUnits = [double]$total
         }
-        'cutfix' { $frac = 0.60; $label = '硬切检测/修复' }
+        'cutfix' { $frac = if ($hasSuper) { 0.60 } else { 0.86 }; $label = '硬切检测/修复' }
         'superres' {
             $nowSr = Get-Date
             if (-not $script:SrProbeTime -or (($nowSr - $script:SrProbeTime).TotalSeconds -ge 8)) {
@@ -1484,20 +1492,20 @@ function Update-Progress {
     if ($totalUnits -gt 0 -and $stage -ne 'encode' -and $stage -ne 'done') {
         $now = Get-Date
         $mkey = ($stage + '|' + $stateFile)
-        if ($script:EtaKey -eq $mkey -and $script:EtaTime) {
+        if ($script:EtaKey -ne $mkey) {
+            $script:EtaKey = $mkey; $script:EtaTime = $now; $script:EtaUnits = $units; $script:EtaRate = 0.0
+        } elseif ($units -gt $script:EtaUnits) {
             $dt = ($now - $script:EtaTime).TotalSeconds
             if ($dt -ge 1.0) {
-                $dv = $units - $script:EtaUnits
-                if ($dv -ge 0) {
-                    $inst = $dv / $dt
-                    if ($script:EtaRate -le 0) { $script:EtaRate = $inst } else { $script:EtaRate = 0.3 * $inst + 0.7 * $script:EtaRate }
-                }
+                $inst = ($units - $script:EtaUnits) / $dt
+                if ($script:EtaRate -le 0) { $script:EtaRate = $inst } else { $script:EtaRate = 0.35 * $inst + 0.65 * $script:EtaRate }
                 $script:EtaTime = $now; $script:EtaUnits = $units
             }
-        } else { $script:EtaKey = $mkey; $script:EtaTime = $now; $script:EtaUnits = $units; $script:EtaRate = 0.0 }
-        if ($script:EtaKey -eq $mkey -and $script:EtaRate -gt 0 -and $units -gt 0 -and $units -lt $totalUnits) {
+        }
+        if ($script:EtaRate -gt 0 -and $units -gt 0 -and $units -lt $totalUnits) {
             if ($stage -eq 'superres') { $label += ("  {0:0.0} 帧/秒" -f $script:EtaRate) }
-            $label += ("  剩约 " + (Format-Eta (($totalUnits - $units) / $script:EtaRate)))
+            $etaSec = ($totalUnits - $units) / $script:EtaRate
+            if ($etaSec -gt 0 -and $etaSec -lt 604800) { $label += ("  剩约 " + (Format-Eta $etaSec)) }
         }
     }
     $barVal = [double]$frac

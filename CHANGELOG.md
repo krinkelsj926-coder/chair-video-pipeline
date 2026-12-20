@@ -15,6 +15,7 @@
 - 历史成品迁移：`【MMD】Gimme×Gimme_120fps.mp4` 移入 `E:\Video\Complete` 并更新元数据；补建 Electric Angel、Magnetic 缺失元数据（标记 `reconstructed`）。
 
 ### Fixed
+- 修复 GUI 自动队列进度显示误导：无超分任务时补帧阶段按 83% 权重计入总进度（与实际阶段匹配），有超分仍按 58%；ETA 改为只在完成块数增加时更新速率、空闲不再衰减到 0，不再出现“剩约 674 小时”与长期停留在 38% 的假进度。
 - 修复 GUI 长时间运行后自动队列日志越积越慢直至无响应：`Update-AutoLog`/`Update-LiveLog` 由尾 300 行滑窗比对改为按行号增量追加，并以 `FileShare.ReadWrite` 读取被 worker 占用的日志文件；日志框保留上限 16 万字符（超限裁剪到约 12 万），不再每 1.5 秒重复追加数百行。
 
 ## [0.9.0] - 2026-12-20
