@@ -14,6 +14,9 @@
 - 主流水线成片不再留在 `F:\Chao Fen\Chair\输出\<任务>\`；中间帧/断点/报告/日志仍在工作目录。侧挂 `.srt/.vtt` 留在工作目录，不进入成品库顶层（成品库顶层只保留视频与 `_meta`）。
 - 历史成品迁移：`【MMD】Gimme×Gimme_120fps.mp4` 移入 `E:\Video\Complete` 并更新元数据；补建 Electric Angel、Magnetic 缺失元数据（标记 `reconstructed`）。
 
+### Fixed
+- 修复 GUI 长时间运行后自动队列日志越积越慢直至无响应：`Update-AutoLog`/`Update-LiveLog` 由尾 300 行滑窗比对改为按行号增量追加，并以 `FileShare.ReadWrite` 读取被 worker 占用的日志文件；日志框保留上限 16 万字符（超限裁剪到约 12 万），不再每 1.5 秒重复追加数百行。
+
 ## [0.9.0] - 2026-12-20
 
 首个带版本号的开发基线；之前的功能迭代（补帧/超分/编码主流水线、ASCII 终端风 GUI、自动队列、封面金标内嵌、字幕工具、查重/体检/修复/清理工具等）见 `修复与更新说明.txt`。

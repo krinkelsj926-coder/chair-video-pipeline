@@ -255,3 +255,13 @@
 - 回归：-NoDeliver 旧行为正常（成片/meta/字幕均留在工作目录）；交付失败（目标路径被文件阻挡）exit 1、stage=encode、报告记录 deliver 失败、本地成片与 w 保留可重试。
 - 隔离 GUI（-NoSingleInstance）AutoSource 自动处理小片：界面顶栏显示 FINAL 路径，处理完成后成片与 meta 交付到隔离目标目录，日志显示 [deliver]/[meta]。
 - 队列恢复：安全停止旧 runner 6132 / worker 5820 后，以新脚本重启 runner PID 5444（-Profile legacy）；13:37:01 自动 RESUME_ACTIVE #9/25 ワールドイズマイン，worker PID 12552 命令行带 -DeliverDir E:\Video\Complete -MetaDir E:\Video\Complete\_meta -Resume，从 c021 分块断点继续（RIFE 运行中）；status.json state=running 9/25。
+
+第三十九节 2026-12-20 GUI 自动队列日志重复追加导致假死修复
+现象：16:01 左右 Chair GUI 窗口无响应（Responding=False），CPU 持续 100%+（进程累计 CPU 2160s+），但队列 runner 5444、worker 18316、RIFE 11400 仍正常推进（#11/25 Miku Miku★Night Fever 第 46/181 块）。
+根因：Update-AutoLog / Update-LiveLog 每次用 Get-Content -Tail 300 取滑窗并与上一轮 300 行逐行比对；当任务日志超过 300 行后滑窗整体位移，首行不再相同→每次 Tick 都从第 0 行重新追加全部 300 行，日志框在约 1.5 秒内膨胀数百行，WPF 文本框布局/滚动最终把 UI 线程拖死。修复中还发现两处次生问题：File.ReadAllLines 默认共享模式与持续占用日志的 worker 冲突会读失败； Read-LinesShared 返回嵌套数组导致首行比较恒不等——均已修正。
+修复（gui.ps1）：
+1) Update-AutoLog / Update-LiveLog 改为记录已读完整行数与首行文本（AutoLogCount/AutoLogFirst、LiveLogCount/LiveLogFirst），正常情况下只追加第 oldCount..newCount 行；文件轮转/截断/切换任务时重置并只显示末尾 60 行。
+2) 新增 Read-LinesShared：FileStream FileAccess.Read + FileShare.ReadWrite + UTF-8 BOM 探测读取，worker 持续写日志时也能读到最新内容；返回 String[] 不再嵌套。
+3) 新增 Add-LogBoxText：统一追加并 ScrollToEnd；LogBox 超过 160000 字符时裁到约 120000 字符（按行首对齐），防止长期运行内存/布局膨胀。
+4) 保留原 Log() 行为；切换任务/队列结束时重置计数。
+验证：隔离 GUI（-NoSingleInstance）用 380 行假日志并模拟写入方持续占用文件，初始显示末 60 行；每 3 秒只增加约 10 行/430 字符（与写入一致），Responsive=True、CPU≈1.2s；追加 3000 行突发后 LogBox 自动裁剪到 119964 字符 / 1538 行，仍响应；真实 GUI 重启为 PID 18184，日志显示 50 行 [interp]、CPU 1.16→1.39（8 秒）、Responding=True，状态停止在 #11/25 Night Fever 第 48 块继续推进；runner 5444 / worker 18316 未被重启。

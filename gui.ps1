@@ -534,11 +534,26 @@ $script:AutoRunnerPidFile = Join-Path $OutRoot '_auto_shortest\runner.pid'
 $script:AutoWasActive = $false
 $script:AutoLogKey = ''
 $script:AutoLogCache = @()
+$script:AutoLogCount = -1
+$script:AutoLogFirst = ''
+$script:LiveLogCount = -1
+$script:LiveLogFirst = ''
 $script:AutoMonitorTimer = $null
 
-function Log($m) {
-    $ctl.LogBox.AppendText(("[{0}] {1}`r`n" -f (Get-Date -Format 'HH:mm:ss'), $m))
+function Add-LogBoxText([string]$text) {
+    if (-not $text) { return }
+    $ctl.LogBox.AppendText($text)
+    if ($ctl.LogBox.Text.Length -gt 160000) {
+        $allText = $ctl.LogBox.Text; $keep = $allText.Substring($allText.Length - 120000)
+        $nl = $keep.IndexOf("`n")
+        if ($nl -ge 0 -and $nl -lt 2000) { $keep = $keep.Substring($nl + 1) }
+        $ctl.LogBox.Text = $keep
+        $ctl.LogBox.CaretIndex = $ctl.LogBox.Text.Length
+    }
     $ctl.LogBox.ScrollToEnd()
+}
+function Log($m) {
+    Add-LogBoxText (("[{0}] {1}`r`n" -f (Get-Date -Format 'HH:mm:ss'), $m))
 }
 function Format-Eta([double]$sec) {
     if ($sec -lt 0 -or [double]::IsNaN($sec) -or [double]::IsInfinity($sec)) { return '' }
@@ -1490,48 +1505,71 @@ function Update-Progress {
     $ctl.Bar.Value = $barVal
     $ctl.StatusText.Text = ($Prefix + ("{0}    {1:N0}%" -f $label, ($barVal * 100)))
 }
+function Read-LinesShared([string]$lf) {
+    $fs = $null; $sr = $null; $text = ''
+    try {
+        $fs = [System.IO.FileStream]::new($lf, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
+        $text = $sr.ReadToEnd()
+    } finally {
+        if ($sr) { $sr.Dispose() }
+        if ($fs) { $fs.Dispose() }
+    }
+    if (-not $text) { return }
+    $arr = @($text -split "`r?`n")
+    if ($arr.Count -gt 0 -and $arr[$arr.Count - 1] -eq '') { if ($arr.Count -eq 1) { return }; $arr = @($arr[0..($arr.Count - 2)]) }
+    return $arr
+}
 function Update-LiveLog {
     $lf = $script:LogOutFile
     if (-not $lf -or -not (Test-Path -LiteralPath $lf)) { return }
-    try { $lines = @(Get-Content -LiteralPath $lf -Tail 300 -ErrorAction Stop) } catch { return }
+    try { $lines = @(Read-LinesShared $lf) } catch { return }
     if ($lines.Count -eq 0) { return }
-    $old = @($script:LiveLogCache)
-    $script:LiveLogCache = $lines
-    $same = 0
-    $m = [Math]::Min($old.Count, $lines.Count)
-    while ($same -lt $m -and [string]$old[$same] -eq [string]$lines[$same]) { $same++ }
-    $start = 0
-    if ($old.Count -gt 0) { $start = $same } else { $start = [Math]::Max(0, $lines.Count - 80) }
+    $first = [string]$lines[0]
+    if ($script:LiveLogCount -lt 0 -or $script:LiveLogFirst -ne $first -or $lines.Count -lt $script:LiveLogCount) {
+        $start = [Math]::Max(0, $lines.Count - 60)
+    } else {
+        $start = $script:LiveLogCount
+    }
+    $script:LiveLogCount = $lines.Count; $script:LiveLogFirst = $first
+    if ($start -ge $lines.Count) { $script:LiveLogOK = $true; return }
+    $sb = New-Object System.Text.StringBuilder
     for ($i = $start; $i -lt $lines.Count; $i++) {
         $ln = [string]$lines[$i]
-        if ($ln.Trim() -ne '') { Log ('  ' + $ln.TrimEnd()) }
+        if ($ln.Trim() -ne '') { [void]$sb.Append('  ' + $ln.TrimEnd() + "`r`n") }
     }
+    if ($sb.Length -gt 0) { Add-LogBoxText $sb.ToString() }
     $script:LiveLogOK = $true
 }
 function Update-AutoLog([string]$lf) {
     if (-not $lf -or -not (Test-Path -LiteralPath $lf)) { return }
-    try { $lines = @(Get-Content -LiteralPath $lf -Tail 300 -ErrorAction Stop) } catch { return }
+    try { $lines = @(Read-LinesShared $lf) } catch { return }
     if ($lines.Count -eq 0) { return }
-    $old = @($script:AutoLogCache); $script:AutoLogCache = $lines
-    $same = 0; $m = [Math]::Min($old.Count, $lines.Count)
-    while ($same -lt $m -and [string]$old[$same] -eq [string]$lines[$same]) { $same++ }
-    $start = 0; if ($old.Count -gt 0) { $start = $same } else { $start = [Math]::Max(0, $lines.Count - 60) }
-    for ($i = $start; $i -lt $lines.Count; $i++) { $ln = [string]$lines[$i]; if ($ln.Trim() -ne '') { $ctl.LogBox.AppendText($ln.TrimEnd() + "`r`n") } }
-    if ($start -lt $lines.Count) { $ctl.LogBox.ScrollToEnd() }
+    $first = [string]$lines[0]
+    if ($script:AutoLogCount -lt 0 -or $script:AutoLogFirst -ne $first -or $lines.Count -lt $script:AutoLogCount) {
+        $start = [Math]::Max(0, $lines.Count - 60)
+    } else {
+        $start = $script:AutoLogCount
+    }
+    $script:AutoLogCount = $lines.Count; $script:AutoLogFirst = $first
+    if ($start -ge $lines.Count) { return }
+    $sb = New-Object System.Text.StringBuilder
+    for ($i = $start; $i -lt $lines.Count; $i++) { $ln = [string]$lines[$i]; if ($ln.Trim() -ne '') { [void]$sb.Append($ln.TrimEnd() + "`r`n") } }
+    if ($sb.Length -gt 0) { Add-LogBoxText $sb.ToString() }
 }
 function Update-AutoQueueUi {
     if ($script:Job -or $script:InPostMode) { return }
     $aq = Get-AutoQueueInfo
     if (-not $aq) {
         if ($script:AutoWasActive) {
-            $script:AutoWasActive = $false; $script:AutoLogKey = ''; $script:AutoLogCache = @()
+            $script:AutoWasActive = $false; $script:AutoLogKey = ''; $script:AutoLogCache = @(); $script:AutoLogCount = -1; $script:AutoLogFirst = ''
             if (-not $script:Job -and -not $script:InPostMode) { $ctl.StatusText.Text = '自动队列已结束'; $ctl.Bar.Value = 1.0; Update-QueueList }
         }
         return
     }
     $script:AutoWasActive = $true
     if ($script:AutoLogKey -ne $aq.LogFile) {
-        $script:AutoLogKey = $aq.LogFile; $script:AutoLogCache = @()
+        $script:AutoLogKey = $aq.LogFile; $script:AutoLogCache = @(); $script:AutoLogCount = -1; $script:AutoLogFirst = ''
         Log ("[自动队列] {0}/{1}  {2}" -f $aq.Index, $aq.Total, $aq.CurrentRel)
     }
     Update-Progress -StateFileOverride $aq.StateFile -Prefix ("[自动队列 {0}/{1}] " -f $aq.Index, $aq.Total)
@@ -1679,6 +1717,7 @@ $ctl.StartBtn.Add_Click({
     $logErr = Join-Path $OutRoot '_gui_err.log'
     $script:LogOutFile = $logOut
     $script:LiveLogCache = @()
+    $script:LiveLogCount = -1; $script:LiveLogFirst = ''
     $script:LiveLogOK = $false
     $script:SrProbeTime = $null; $script:SrDone = 0; $script:SrTotal = 0
     $script:EtaKey = ''; $script:EtaTime = $null; $script:EtaUnits = 0; $script:EtaRate = 0.0
