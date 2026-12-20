@@ -1,4 +1,4 @@
-﻿param([string]$AutoSource = '', [string]$AutoPostDir = '', [switch]$AutoUncheck, [switch]$AutoTestCycle, [switch]$NoSingleInstance)
+﻿param([string]$AutoSource = '', [string]$AutoPostDir = '', [switch]$AutoUncheck, [switch]$AutoTestCycle, [switch]$NoSingleInstance, [string]$DeliverDir = 'E:\Video\Complete', [string]$MetaDir = '')
 $script:AutoUncheckSw = [bool]$AutoUncheck
 $ErrorActionPreference = 'Continue'
 # 强制 WPF 走软件渲染：某些显卡驱动/远程会话下 D3D 合成失败，会只画窗口背景不画内容
@@ -31,6 +31,9 @@ $VE = Join-Path $ChairRoot 've.ps1'
 $POSTPROC = Join-Path $ChairRoot 'postproc.ps1'
 $OutRoot = Join-Path $ChairRoot '输出'
 if (-not (Test-Path -LiteralPath $OutRoot)) { New-Item -ItemType Directory -Path $OutRoot -Force | Out-Null }
+if ($DeliverDir -and -not $MetaDir) { $MetaDir = Join-Path $DeliverDir '_meta' }
+if ($DeliverDir -and -not (Test-Path -LiteralPath $DeliverDir)) { New-Item -ItemType Directory -Path $DeliverDir -Force -ErrorAction SilentlyContinue | Out-Null }
+if ($MetaDir -and -not (Test-Path -LiteralPath $MetaDir)) { New-Item -ItemType Directory -Path $MetaDir -Force -ErrorAction SilentlyContinue | Out-Null }
 $script:SettingsFile = Join-Path $ChairRoot 'gui_settings.json'
 $script:LoadingSettings = $false
 $script:PreflightCache = $null
@@ -348,7 +351,7 @@ $xaml = @'
         <TextBlock Text="  // video pipeline" FontSize="12" Foreground="#FF6FA67D" VerticalAlignment="Center"/>
         <TextBlock Text="_" FontSize="15" FontWeight="Bold" Foreground="#FF5CFF8F" Margin="2,0,0,0" VerticalAlignment="Center"/>
       </StackPanel>
-      <TextBlock Text="[LOCAL]  OUT -&gt; .\输出\" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="#FF6FA67D"/>
+      <TextBlock Text="[LOCAL]  FINAL -&gt; E:\Video\Complete\" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="#FF6FA67D"/>
     </Grid>
 
     <!-- 拖放区 -->
@@ -818,9 +821,15 @@ function Update-QueueList {
             if ([string]$st.stage -eq 'done') {
                 $status = '已完成'; $color = '#FF5CFF8F'
                 try {
-                    $od = Join-Path $OutRoot ([System.IO.Path]::GetFileNameWithoutExtension($src))
-                    $mp4 = @(Get-ChildItem -LiteralPath $od -Filter '*.mp4' -File -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 1)
-                    if ($mp4.Count -gt 0) { $detail = ("{0:N1} MB" -f ($mp4[0].Length / 1MB)) }
+                    $mp4Path = ''
+                    if ($st.PSObject.Properties['deliveredOutput'] -and $st.deliveredOutput) { $mp4Path = [string]$st.deliveredOutput }
+                    if ($mp4Path -and (Test-Path -LiteralPath $mp4Path)) {
+                        $detail = ("{0:N1} MB" -f ((Get-Item -LiteralPath $mp4Path).Length / 1MB))
+                    } else {
+                        $od = Join-Path $OutRoot ([System.IO.Path]::GetFileNameWithoutExtension($src))
+                        $mp4 = @(Get-ChildItem -LiteralPath $od -Filter '*.mp4' -File -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 1)
+                        if ($mp4.Count -gt 0) { $detail = ("{0:N1} MB" -f ($mp4[0].Length / 1MB)) }
+                    }
                 } catch { }
             } elseif ($running) {
                 if ($i -eq $currentIdx) { $status = '处理中'; $color = '#FF5CE1FF' }
@@ -950,7 +959,7 @@ function Set-Sources($paths) {
         $dir = Split-Path -Parent $full
         $hasInterp = Test-Path -LiteralPath (Join-Path $dir 'w\interp')
         $hasFrames = Test-Path -LiteralPath (Join-Path $dir 'w\frames')
-        $isProduct = $full.StartsWith($OutRoot, [StringComparison]::OrdinalIgnoreCase) -or ($leaf -match '_(120fps|60fps|30fps|post)(_|\.|$)')
+        $isProduct = ($full.StartsWith($OutRoot, [StringComparison]::OrdinalIgnoreCase)) -or ($DeliverDir -and $full.StartsWith($DeliverDir, [StringComparison]::OrdinalIgnoreCase)) -or ($leaf -match '_(120fps|60fps|30fps|post)(_|\.|$)')
         if ($isProduct) {
             if ($hasInterp -or $hasFrames) { $postItems += @{ Dir = $dir; File = '' } }
             elseif ($leaf -match '\.(mp4|mkv|mov|webm|m2ts)$') { $postItems += @{ Dir = $dir; File = $full } }
@@ -1658,6 +1667,7 @@ $ctl.StartBtn.Add_Click({
     $argList = @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Quote-Arg $VE),'-ListFile',(Quote-Arg $queueFile),'-OutRoot',(Quote-Arg $OutRoot),
         '-TargetFps',$(if ($interpOn) { $opt.Fps } else { 30 }),'-Scale',$opt.Scale,'-SuperRes',$opt.Sr,'-Denoise',$opt.Denoise,'-Color',$opt.Color,'-Vhs',$opt.Vhs,'-Crt',$opt.Crt,
         '-EncMode',$opt.EncMode,'-TemporalDenoise',$opt.Tdn,'-Cas',$opt.Cas,'-Dither',$opt.Dither,'-NoPopup')
+    if ($DeliverDir) { $argList += @('-DeliverDir',(Quote-Arg $DeliverDir),'-MetaDir',(Quote-Arg $MetaDir)) } else { $argList += '-NoDeliver' }
     if (-not $interpOn) { $argList += '-NoInterp' }
     if ([bool]$ctl.CkAsr.IsChecked) { $argList += @('-AsrSubs','-AsrModel','large-v3-turbo') }
     if ($resume) { $argList += '-Resume' }
@@ -1706,6 +1716,7 @@ $ctl.StartBtn.Add_Click({
             }
             if ($code -eq 0 -and $script:StateFile) {
                 $dirDone = Split-Path -Parent $script:StateFile
+                if ($DeliverDir -and (Test-Path -LiteralPath $DeliverDir)) { $dirDone = $DeliverDir }
                 if ($dirDone -and (Test-Path -LiteralPath $dirDone)) { Start-Process explorer.exe $dirDone }
             }
             Set-Busy $false

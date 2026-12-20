@@ -14,7 +14,7 @@
 
 1. 双击 `启动 Chair.vbs`（无黑窗口，推荐）或 `启动 Chair.bat`。若 Windows 弹出「打开文件 - 安全警告」，选择「运行」。
 2. 拖入视频/文件夹，或用「选择文件」「选择文件夹」；按需勾选补帧/超分/降噪/调色等参数，点击「开始」。
-3. 成片与报告输出到 `输出\`；成功后中间帧 `w\` 自动清理，失败/中断任务的断点保留，可续跑。
+3. 主流水线成片自动交付到 `E:\Video\Complete\<成片名>.mp4`，元数据统一写到 `E:\Video\Complete\_meta\<成片名>.meta.json`（`-DeliverDir` / `-MetaDir` 可改，`-NoDeliver` 退回旧行为）。中间帧、断点、日志与报告仍留在 `输出\`；成功后中间帧 `w\` 自动清理，失败/中断任务的断点保留，可续跑。
 
 完整操作见 [`使用说明.txt`](使用说明.txt)。
 
@@ -23,7 +23,7 @@
 - **主流水线 `ve.ps1`**：拆帧 → RIFE 分块补帧 → Real-ESRGAN 超分 → 可选降噪/调色 → NVENC 编码 → 严格帧数校验；失败保留断点，自动重试 GPU 异常。
 - **GUI `gui.ps1`**：ASCII 终端风 WPF 界面，单实例锁；拖拽、参数下拉、处理队列、自动队列监控；「工具箱」提供清理、查重、体检、VFI 伪影雷达、字幕质检/对齐、兼容副档、观感预览。
 - **自动队列 `auto_shortest_first.ps1`**：按源时长从短到长批量处理，独立于 GUI 运行；状态写入 `输出\_auto_shortest\`，隔离区只保留轻量状态/报告。
-- **成片收尾**：自动生成金标封面并内嵌为 `attached_pic`、导出/内嵌软字幕（可选 ASR）、写入 `.meta.json`、生成处理报告。
+- **成片收尾**：自动生成金标封面并内嵌为 `attached_pic`、导出/内嵌软字幕（可选 ASR）、写入 `_meta\*.meta.json`、生成处理报告；成片采用暂存复制 + 大小校验 + 原子改名交付到成品库，交付失败保留工作目录成片可 `-Resume` 重试。
 - **配套工具**：`chair_dupe_scan.ps1` 查重、`chair_inspect.ps1` 体检、`chair_vfi_qc.ps1` 伪影雷达、`chair_repair.ps1` 局部修复、`chair_subtitles*.ps1` 字幕、`chair_compat.ps1` 兼容副档、`chair_cleanup.ps1` 安全清理、`chair_cover.ps1` 封面、`chair_finalize.ps1` 一步收尾等。
 
 ## 目录结构

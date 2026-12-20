@@ -237,3 +237,21 @@
 5. 新增 scripts/dev-check.ps1：检查基线文件、VERSION/CHANGELOG 一致性、全部受检 .ps1 UTF-8 BOM 与 Parser 0 错误、PSScriptAnalyzer（Error 阻断/Warning 统计）、Pester（需 5+）；失败返回 1。首次实测 9 tests passed，205 条 Warning 仅告知；故意注入无 BOM+语法错误的坏脚本时正确报 3 项失败并返回 1。
 6. 版本可见性：gui.ps1 启动日志增加「Chair 版本 v0.9.0」（隔离 GUI 测试 PID 5788 截图确认）；ve.ps1 报告增加「Chair 版本: v0.9.0」（2 秒 320x240 含音轨样片回归 exit 0，60 帧 @30fps，封面正常内嵌）；真实 GUI 已重启为 PID 1484，正常显示自动队列 #9/25 ワールドイズマイン（CPK! Remix）实时进度，队列 runner 6132 与 worker 5820 未受影响。
 7. 备注：ve.ps1/gui.ps1 仅增加版本读取与一行显示，不改处理逻辑；P1 将做 core/components/data 路径分层、release.ps1 与更新/回滚。
+
+第三十八节 2026-12-20 13:25–13:40 输出目录改造：成片→E:\Video\Complete，meta→E:\Video\Complete\_meta
+
+1) 目标与布局
+- 主流水线成片交付 E:\Video\Complete\<成片名>.mp4；元数据统一写 E:\Video\Complete\_meta\<成片名>.meta.json。
+- 工作目录 F:\Chao Fen\Chair\输出 继续保留中间帧 w、.state.json 断点、报告、日志；侧挂 .srt/.vtt 也留在工作目录，成品库顶层只保留视频与 _meta。
+
+2) 代码改动
+- ve.ps1：新增 -DeliverDir（默认 E:\Video\Complete）、-MetaDir（默认 <DeliverDir>\_meta）、-NoDeliver；收尾顺序：工作目录内编码/校验 → 封面内嵌 → 字幕导出 → 成片暂存复制(stageTmp) + 大小校验 + Move-Item 覆盖交付 → 删除本地成片 → 写 meta 到交付 _meta（meta.output=最终路径）→ state.stage=done。状态写 deliveredOutput/metaOutput/workOutput（PSCustomObject 用 Add-Member -Force，修复 “property deliveredOutput cannot be found”）；交付失败 stage=encode、报告 Stage=deliver、保留本地成片可 -Resume 重试；交付前检查目标盘空间（需方大小+0.5GB）。
+- auto_shortest_first.ps1：新增相同 -DeliverDir/-MetaDir/-NoDeliver 参数并传给 ve.ps1；成功判定改为检查交付路径成片存在非空；DONE 日志带 meta 路径；status.json params 记录 DeliverDir/MetaDir；新增成品库盘 LOW_DISK_DELIVER 检查。
+- gui.ps1：新增 -DeliverDir/-MetaDir 参数；顶栏显示 [LOCAL] FINAL -> E:\Video\Complete\；调用 ve.ps1 时追加交付参数；队列列表优先按 state.deliveredOutput 显示成片大小，否则回退工作目录；完成后打开成品库目录；修正 argList 追加位置（多行数组外）+ Parser errors=0。
+- 历史迁移：F:\Chao Fen\Chair\输出\【MMD】Gimme×Gimme\ 的 mp4/meta 移入成品库并更新 meta.output 与 state；为 Electric Angel、Magnetic 由 auto_state + 旧日志 + ffprobe 重建 meta（带 reconstructed:true 标记）；迁移后 E:\Video\Complete 67 个 mp4 与 _meta 67 个 meta 一一对应、顶层无其它文件。
+
+3) 自测结果
+- ve.ps1 端到端（320x240 2s 测试源，目标目录名含空格中文 []）：exit 0；成片只出现在 Complete；meta 在 Complete\_meta 且 output 指向 Complete；work\src 仅剩余 .state.json/.srt/.vtt；state.stage=done 且 deliveredOutput/metaOutput/workOutput 正确；报告含“成片目录/元数据目录/Chair 版本 v0.9.0”。
+- 回归：-NoDeliver 旧行为正常（成片/meta/字幕均留在工作目录）；交付失败（目标路径被文件阻挡）exit 1、stage=encode、报告记录 deliver 失败、本地成片与 w 保留可重试。
+- 隔离 GUI（-NoSingleInstance）AutoSource 自动处理小片：界面顶栏显示 FINAL 路径，处理完成后成片与 meta 交付到隔离目标目录，日志显示 [deliver]/[meta]。
+- 队列恢复：安全停止旧 runner 6132 / worker 5820 后，以新脚本重启 runner PID 5444（-Profile legacy）；13:37:01 自动 RESUME_ACTIVE #9/25 ワールドイズマイン，worker PID 12552 命令行带 -DeliverDir E:\Video\Complete -MetaDir E:\Video\Complete\_meta -Resume，从 c021 分块断点继续（RIFE 运行中）；status.json state=running 9/25。

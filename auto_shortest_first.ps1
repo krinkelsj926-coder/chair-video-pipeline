@@ -1,6 +1,9 @@
 ﻿param(
     [string]$Root = 'E:\Video\Change',
     [string]$OutRoot = '',
+    [string]$DeliverDir = 'E:\Video\Complete',
+    [string]$MetaDir = '',
+    [switch]$NoDeliver,
     [string]$StatusDir = '',
     [int]$TargetFps = 120,
     [int]$Scale = 2,
@@ -27,6 +30,10 @@ $VE = Join-Path $ChairDir 've.ps1'
 if (-not (Test-Path -LiteralPath $VE)) { Write-Host 've.ps1 not found'; exit 9 }
 if (-not $OutRoot) { $OutRoot = Join-Path $ChairDir '输出' }
 if (-not (Test-Path -LiteralPath $OutRoot)) { New-Item -ItemType Directory -Path $OutRoot -Force | Out-Null }
+if ($NoDeliver) { $DeliverDir = ''; $MetaDir = '' }
+if ($DeliverDir -and -not $MetaDir) { $MetaDir = Join-Path $DeliverDir '_meta' }
+if ($DeliverDir -and -not (Test-Path -LiteralPath $DeliverDir)) { New-Item -ItemType Directory -Path $DeliverDir -Force -ErrorAction SilentlyContinue | Out-Null }
+if ($MetaDir -and -not (Test-Path -LiteralPath $MetaDir)) { New-Item -ItemType Directory -Path $MetaDir -Force -ErrorAction SilentlyContinue | Out-Null }
 if (-not $StatusDir) { $StatusDir = Join-Path $OutRoot '_auto_shortest' }
 $LogDir = Join-Path $StatusDir 'logs'
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
@@ -79,7 +86,7 @@ $skipSet = @{}; foreach ($sk in $skipList) { $skipSet[[string]$sk.rel] = $true }
 
 function Save-State { $o = [pscustomobject]@{ done=$doneList; failed=$failList; skipped=$skipList; activeBases=$activeBases }; Save-Json $StateFile $o }
 function Write-Status([string]$state, [hashtable]$extra) {
-    $ob = [ordered]@{ state=$state; updatedAt=(Now); startedAt=$RunStartedAt.ToString('yyyy-MM-dd HH:mm:ss'); total=$total; doneCount=$doneList.Count; failedCount=$failList.Count; params=[ordered]@{Profile=$Profile;TargetFps=$TargetFps;Scale=$Scale;SuperRes=$SuperRes;Denoise=$Denoise;Color=$Color;Vhs=$Vhs;Crt=$Crt;EncMode=$EncMode;TemporalDenoise=$TemporalDenoise;Cas=$Cas;Dither=$Dither}; stopAt=$StopAt }
+    $ob = [ordered]@{ state=$state; updatedAt=(Now); startedAt=$RunStartedAt.ToString('yyyy-MM-dd HH:mm:ss'); total=$total; doneCount=$doneList.Count; failedCount=$failList.Count; params=[ordered]@{Profile=$Profile;TargetFps=$TargetFps;Scale=$Scale;SuperRes=$SuperRes;Denoise=$Denoise;Color=$Color;Vhs=$Vhs;Crt=$Crt;EncMode=$EncMode;TemporalDenoise=$TemporalDenoise;Cas=$Cas;Dither=$Dither;DeliverDir=$DeliverDir;MetaDir=$MetaDir}; stopAt=$StopAt }
     if ($extra) { foreach ($k in $extra.Keys) { $ob[$k] = $extra[$k] } }
     Save-Json $StatusFile ([pscustomobject]$ob)
 }
@@ -175,6 +182,7 @@ foreach ($v in $videos) {
         try { $stopDt = [datetime]::ParseExact($StopAt, 'yyyy-MM-dd HH:mm:ss', $null); if ((Get-Date) -ge $stopDt) { $reason = 'stop_at_reached'; Log ('STOP_AT ' + $StopAt + ' next=' + $rel); break } } catch { Log ('BAD_STOP_AT ' + $StopAt) }
     }
     try { $drv = (Get-Item -LiteralPath $OutRoot).PSDrive.Name; $freeGB = [math]::Round((Get-PSDrive $drv).Free / 1GB, 1); if ($freeGB -lt $MinFreeGB) { $reason = 'low_disk'; Log ('LOW_DISK freeGB=' + $freeGB + ' < ' + $MinFreeGB + ' next=' + $rel); break } } catch { }
+    if ($DeliverDir) { try { $ddrv = (Get-Item -LiteralPath $DeliverDir).PSDrive.Name; $dfree = [math]::Round((Get-PSDrive $ddrv).Free / 1GB, 1); if ($dfree -lt $MinFreeGB) { $reason = 'low_disk_deliver'; Log ('LOW_DISK_DELIVER freeGB=' + $dfree + ' < ' + $MinFreeGB + ' next=' + $rel); break } } catch { } }
     $safe = ($base -replace '[^\w\-\.]', '_'); if ($safe.Length -gt 48) { $safe = $safe.Substring(0,48) }
     $logFile = Join-Path $LogDir (('{0:0000}' -f $idx) + '_' + $safe + '.log')
     $curIdx = $idx; $curRel = $rel; $curLog = $logFile
@@ -193,6 +201,7 @@ foreach ($v in $videos) {
     if ($isFourK -and $SuperRes -ne 'none') { $vSr = 'none' }
     Log ('PLAN_SR ' + $rel + ' width=' + $vw + ' height=' + $vh + ' superres=' + $vSr)
     $childArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$VE,'-Source',$full,'-OutRoot',$OutRoot,'-TargetFps',$TargetFps,'-Scale',$Scale,'-SuperRes',$vSr,'-Denoise',$Denoise,'-Color',$Color,'-Vhs',$Vhs,'-Crt',$Crt,'-EncMode',$EncMode,'-TemporalDenoise',$TemporalDenoise,'-Cas',$Cas,'-Dither',$Dither,'-NoPopup')
+    if ($DeliverDir) { $childArgs += @('-DeliverDir',$DeliverDir,'-MetaDir',$MetaDir) } else { $childArgs += '-NoDeliver' }
     if ($resume) { $childArgs += '-Resume' }
     try {
         try { [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(936) } catch { }
@@ -201,7 +210,8 @@ foreach ($v in $videos) {
     } catch { $code = 99; ('RUNNER_EXCEPTION: ' + $_.Exception.Message) | Out-File -LiteralPath $logFile -Append -Encoding UTF8 }
     $sw.Stop()
     $stAfter = Read-JsonFile $statePath
-    $outMp4 = Join-Path $dir ($base + '_' + $TargetFps + 'fps.mp4')
+    $outMp4 = if ($DeliverDir) { Join-Path $DeliverDir ($base + '_' + $TargetFps + 'fps.mp4') } else { Join-Path $dir ($base + '_' + $TargetFps + 'fps.mp4') }
+    $outMeta = if ($DeliverDir) { Join-Path $MetaDir ($base + '_' + $TargetFps + 'fps.meta.json') } else { Join-Path $dir ($base + '_' + $TargetFps + 'fps.meta.json') }
     $outOk = $false
     try { $outOk = (Test-Path -LiteralPath $outMp4) -and ((Get-Item -LiteralPath $outMp4).Length -gt 0) } catch { }
     $stageAfter = ''; if ($stAfter) { $stageAfter = [string]$stAfter.stage }
@@ -209,7 +219,7 @@ foreach ($v in $videos) {
         $sec = [int]$sw.Elapsed.TotalSeconds
         $doneList += [pscustomobject]@{ rel=$rel; base=$base; at=(Now); sec=$sec; output=$outMp4 }
         $doneSet[$rel] = $true; Save-State
-        Log ('DONE ' + $idx + '/' + $total + ' ' + $sec + 's ' + $rel + ' -> ' + $outMp4)
+        Log ('DONE ' + $idx + '/' + $total + ' ' + $sec + 's ' + $rel + ' -> ' + $outMp4 + ' | meta=' + $outMeta)
     } else {
         $note = 'exit=' + $code + ' stage=' + $stageAfter + ' out=' + $outOk
         $failList += [pscustomobject]@{ rel=$rel; base=$base; at=(Now); code=$code; stage=$stageAfter; note=$note; sec=[int]$sw.Elapsed.TotalSeconds }

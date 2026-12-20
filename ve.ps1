@@ -4,6 +4,9 @@ param(
     [string]$Source = '',
     [string]$ListFile = '',
     [string]$OutRoot = '',
+    [string]$DeliverDir = 'E:\Video\Complete',
+    [string]$MetaDir = '',
+    [switch]$NoDeliver,
     [int]$TargetFps = 120,
     [int]$Scale = 4,
     [int]$ChunkFrames = 600,
@@ -56,6 +59,8 @@ $ChairRoot = Split-Path -Parent $PSCommandPath
 $ChairVersion = 'dev'
 try { $vTxt = Get-Content -LiteralPath (Join-Path $ChairRoot 'VERSION') -Raw -Encoding UTF8 -ErrorAction Stop; if ($vTxt -and $vTxt.Trim()) { $ChairVersion = $vTxt.Trim() } } catch { }
 if (-not $OutRoot) { $OutRoot = Join-Path $ChairRoot '输出' }
+if ($NoDeliver) { $DeliverDir = ''; $MetaDir = '' }
+if ($DeliverDir -and -not $MetaDir) { $MetaDir = Join-Path $DeliverDir '_meta' }
 $FFMPEG  = Join-Path $ChairRoot "tools\ffmpeg\ffmpeg.exe"
 $FFPROBE = Join-Path $ChairRoot "tools\ffmpeg\ffprobe.exe"
 $RIFE    = Join-Path $ChairRoot "tools\rife\rife-ncnn-vulkan.exe"
@@ -1355,28 +1360,7 @@ foreach ($file in $inputs) {
         $report += [pscustomobject]@{ File=$base; Status='FAIL'; Stage='verify'; Note=$verr; Frames=$vf; Fps=$vr; VideoDur=[math]::Round($vd,3); AudioDur=[math]::Round($ad,3); BlackSeg=$black; Output=$finalOut }
         continue
     }
-    # ---- 元数据 sidecar：供图库/检索/回溯使用（失败不影响成片） ----
-    try {
-        $metaPath = [IO.Path]::ChangeExtension($finalOut, '.meta.json')
-        $outLen = (Get-Item -LiteralPath $finalOut).Length
-        $outMbps = 0.0; if ($vd -gt 0) { $outMbps = [math]::Round(($outLen * 8.0 / $vd) / 1000000.0, 2) }
-        $metaObj = [ordered]@{
-            schema = 'chair.meta.v1'
-            generatedAt = (Now)
-            output = $finalOut
-            outputFile = [IO.Path]::GetFileName($finalOut)
-            video = [ordered]@{ codec=$outCodec; width=$outW; height=$outH; fps=$vr; frames=$vf; duration=[math]::Round($vd,3); sizeMB=[math]::Round($outLen/1MB,2); bitrateMbps=$outMbps; sar=$vSarOut }
-            audio = [ordered]@{ present=($ad -gt 0); duration=[math]::Round($ad,3); codec='AAC'; bitrate='256k' }
-            quality = [ordered]@{ blackSegments=$black; verify='passed' }
-            source = [ordered]@{ path=$file.FullName; sizeMB=[math]::Round($srcSize/1MB,2); frames=$frameCount; srcFps=$srcFps; srcVideoDur=[math]::Round($srcVideoDur,3) }
-            params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize }
-            timing = [ordered]@{ totalSec=[int]((Get-Date) - $tFile).TotalSeconds; interpSec=[int]$secInterp; superresSec=[int]$secSr; encodeSec=[int]$secEncode }
-            tags = @('chair','video','4k120')
-        }
-        [IO.File]::WriteAllText($metaPath, ($metaObj | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
-        Say ('  [meta] 元数据已写入 ' + $metaPath)
-    } catch { Say ('  [meta] 写元数据失败: ' + $_.Exception.Message) }
-    # ---- 自动封面 / 软字幕导出（失败不影响成片） ----
+    # ---- 自动封面 / 软字幕导出（失败不影响成片；先在工作目录完成，再统一交付） ----
     try {
         $coverScript = Join-Path $PSScriptRoot 'chair_cover.ps1'
         if (Test-Path -LiteralPath $coverScript) {
@@ -1414,6 +1398,72 @@ foreach ($file in $inputs) {
             }
         }
     } catch { Say ('  [subs] 导出失败: ' + $_.Exception.Message) }
+    # ---- 交付：成片 -> DeliverDir；元数据 -> MetaDir（默认 E:\Video\Complete 与 _meta） ----
+    $deliverName = [IO.Path]::GetFileName($finalOut)
+    $metaName = [IO.Path]::GetFileName([IO.Path]::ChangeExtension($finalOut, '.meta.json'))
+    $deliverPath = $finalOut
+    $metaTarget = [IO.Path]::ChangeExtension($finalOut, '.meta.json')
+    if ($DeliverDir) { $deliverPath = Join-Path $DeliverDir $deliverName; $metaTarget = Join-Path $MetaDir $metaName }
+    if ($DeliverDir) {
+        $stageTmp = ''
+        try {
+            if (-not (Test-Path -LiteralPath $DeliverDir)) { New-Item -ItemType Directory -Path $DeliverDir -Force -ErrorAction Stop | Out-Null }
+            if (-not (Test-Path -LiteralPath $MetaDir)) { New-Item -ItemType Directory -Path $MetaDir -Force -ErrorAction Stop | Out-Null }
+            $srcLen = (Get-Item -LiteralPath $finalOut).Length
+            $dDrive = (Get-Item -LiteralPath $DeliverDir).PSDrive.Name
+            $dFreeGB = (Get-PSDrive $dDrive).Free / 1GB
+            $needGB = $srcLen / 1GB
+            if ($dFreeGB -lt ($needGB + 0.5)) { throw ('目标盘 {0} 空间不足: 剩余 {1:N1} GB，需要 {2:N1} GB' -f $dDrive, $dFreeGB, $needGB) }
+            $stageTmp = $deliverPath + '.delivering.' + $PID + '.tmp'
+            Copy-Item -LiteralPath $finalOut -Destination $stageTmp -Force -ErrorAction Stop
+            $tmpLen = (Get-Item -LiteralPath $stageTmp).Length
+            if ($tmpLen -ne $srcLen) { throw ('暂存文件大小不一致: {0} != {1}' -f $tmpLen, $srcLen) }
+            Move-Item -LiteralPath $stageTmp -Destination $deliverPath -Force -ErrorAction Stop
+            Remove-Item -LiteralPath $finalOut -Force -ErrorAction SilentlyContinue
+            Say ('  [deliver] 成片 -> ' + $deliverPath)
+            # 侧挂字幕(.srt/.vtt)保留在工作目录，不进入成品库顶层
+            $state | Add-Member -NotePropertyName deliveredOutput -NotePropertyValue $deliverPath -Force
+            $state | Add-Member -NotePropertyName metaOutput -NotePropertyValue $metaTarget -Force
+            $state | Add-Member -NotePropertyName workOutput -NotePropertyValue $finalOut -Force
+        } catch {
+            $delivErr = $_.Exception.Message
+            Say ('  [deliver] 交付失败: ' + $delivErr + '（成片保留在工作目录，可 -Resume 重试交付）')
+            try { if ($stageTmp -and (Test-Path -LiteralPath $stageTmp)) { Remove-Item -LiteralPath $stageTmp -Force -ErrorAction SilentlyContinue } } catch { }
+            $state.stage = 'encode'
+            $state.lastUpdate = (Now)
+            Save-State $statePath $state
+            $report += [pscustomobject]@{ File=$base; Status='FAIL'; Stage='deliver'; Note=$delivErr; Output=$finalOut; WorkDir=$dir; LocalOutput=$finalOut }
+            continue
+        }
+    } else {
+        $state.deliveredOutput = $finalOut
+        $state | Add-Member -NotePropertyName metaOutput -NotePropertyValue $metaTarget -Force
+        $state | Add-Member -NotePropertyName workOutput -NotePropertyValue $finalOut -Force
+    }
+    # ---- 元数据 sidecar 写到交付目录 _meta（失败不影响成片） ----
+    try {
+        $outLen = (Get-Item -LiteralPath $deliverPath).Length
+        $outMbps = 0.0; if ($vd -gt 0) { $outMbps = [math]::Round(($outLen * 8.0 / $vd) / 1000000.0, 2) }
+        $metaObj = [ordered]@{
+            schema = 'chair.meta.v1'
+            generatedAt = (Now)
+            output = $deliverPath
+            outputFile = [IO.Path]::GetFileName($deliverPath)
+            video = [ordered]@{ codec=$outCodec; width=$outW; height=$outH; fps=$vr; frames=$vf; duration=[math]::Round($vd,3); sizeMB=[math]::Round($outLen/1MB,2); bitrateMbps=$outMbps; sar=$vSarOut }
+            audio = [ordered]@{ present=($ad -gt 0); duration=[math]::Round($ad,3); codec='AAC'; bitrate='256k' }
+            quality = [ordered]@{ blackSegments=$black; verify='passed' }
+            source = [ordered]@{ path=$file.FullName; sizeMB=[math]::Round($srcSize/1MB,2); frames=$frameCount; srcFps=$srcFps; srcVideoDur=[math]::Round($srcVideoDur,3) }
+            params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize }
+            timing = [ordered]@{ totalSec=[int]((Get-Date) - $tFile).TotalSeconds; interpSec=[int]$secInterp; superresSec=[int]$secSr; encodeSec=[int]$secEncode }
+            tags = @('chair','video','4k120')
+        }
+        $metaDirParent = Split-Path -Parent $metaTarget
+        if ($metaDirParent -and -not (Test-Path -LiteralPath $metaDirParent)) { New-Item -ItemType Directory -Path $metaDirParent -Force -ErrorAction Stop | Out-Null }
+        $metaTmp = $metaTarget + '.tmp'
+        [IO.File]::WriteAllText($metaTmp, ($metaObj | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath $metaTmp -Destination $metaTarget -Force -ErrorAction Stop
+        Say ('  [meta] 元数据已写入 ' + $metaTarget)
+    } catch { Say ('  [meta] 写元数据失败: ' + $_.Exception.Message) }
     $state.stage = 'done'
     $state.lastUpdate = (Now)
     Save-State $statePath $state
@@ -1423,7 +1473,7 @@ foreach ($file in $inputs) {
         SecTotal = [int]((Get-Date) - $tFile).TotalSeconds
         SecInterp = [int]$secInterp; SecSr = [int]$secSr; SecEncode = [int]$secEncode
         Speed = [math]::Round($vf / [math]::Max(1.0, ((Get-Date) - $tFile).TotalSeconds), 1)
-        Output = $finalOut
+        Output = $deliverPath; LocalOutput = $finalOut; WorkDir = $dir
     }
 }
 
@@ -1438,6 +1488,8 @@ $lines += "批量处理报告"
 $lines += "生成时间: $(Now)"
 $lines += "Chair 版本: v$ChairVersion"
 $lines += "目标: ${TargetFps}fps  补帧倍数 x$interpMult  超分: $SuperRes"
+$lines += ("成片目录: " + $(if ($DeliverDir) { $DeliverDir } else { '(沿用 OutRoot)' }))
+$lines += ("元数据目录: " + $(if ($DeliverDir) { $MetaDir } else { '(与成片同目录)' }))
 $lines += ""
 $lines += ("完成 {0} 个，失败 {1} 个" -f $okList.Count, $failList.Count)
 $lines += ""
@@ -1463,6 +1515,7 @@ if ($failList.Count -gt 0) {
         elseif ($f.Stage -eq 'space') { $lines += "  建议：清理目标盘空间，或用 -OutRoot 换到空间更大的盘。" }
         elseif ($f.Stage -eq 'input') { $lines += "  建议：检查输入路径是否存在。" }
         elseif ($f.Stage -eq 'verify') { $lines += "  建议：成片已保留但帧数不符；中间帧也保留，可重跑或检查编码日志。" }
+        elseif ($f.Stage -eq 'deliver') { $lines += "  建议：检查交付目录（成片目录/元数据目录）空间与写权限；成片仍保留在工作目录，-Resume 可直接重试交付。" }
         else { $lines += "  建议：加 -Resume 重跑。" }
     }
     $lines += ""
@@ -1478,7 +1531,7 @@ $badN = $failList.Count
 if (-not $KeepFrames) {
     foreach ($row in $okList) {
         if (-not $row.Output) { continue }
-        $od = Split-Path -Parent $row.Output
+        $od = if ($row.PSObject.Properties['WorkDir'] -and $row.WorkDir) { [string]$row.WorkDir } else { Split-Path -Parent ([string]$row.Output) }
         $wdir = Join-Path $od 'w'
         if (-not (Test-Path -LiteralPath $wdir)) { continue }
         $stx = Get-State (Join-Path $od '.state.json')
