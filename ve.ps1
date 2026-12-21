@@ -508,6 +508,22 @@ foreach ($file in $inputs) {
         }
     }
 
+    function Test-JpegFile {
+        param([string]$Path)
+        try {
+            $fi = New-Object System.IO.FileInfo($Path)
+            if (-not $fi.Exists -or $fi.Length -lt 256) { return $false }
+            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            try {
+                $b1 = $fs.ReadByte(); $b2 = $fs.ReadByte()
+                if ($b1 -ne 0xFF -or $b2 -ne 0xD8) { return $false }
+                [void]$fs.Seek(-2, [System.IO.SeekOrigin]::End)
+                $e1 = $fs.ReadByte(); $e2 = $fs.ReadByte()
+                return ($e1 -eq 0xFF -and $e2 -eq 0xD9)
+            } finally { $fs.Close() }
+        } catch { return $false }
+    }
+
     function Get-GpuFaultEvents {
         param([datetime]$Since)
         $list = @()
@@ -546,8 +562,17 @@ foreach ($file in $inputs) {
             $chunkDir = Join-Path $dir ("w\c{0:D3}" -f $ci)
             $doneFlag = Join-Path $chunkDir ".done"
             if (Test-Path -LiteralPath $doneFlag) {
-                Say ("  [interp] 块 {0}/{1} 已完成，跳过" -f ($ci+1), $totalChunks)
-                continue
+                $odCheck = Join-Path $chunkDir "out"
+                $ofCheck = @(Get-ChildItem -LiteralPath $odCheck -Filter *.jpg -ErrorAction SilentlyContinue)
+                $badDone = 0
+                foreach ($bf in $ofCheck) { if (-not (Test-JpegFile $bf.FullName)) { $badDone++ } }
+                if ($ofCheck.Count -lt 1 -or $badDone -gt 0) {
+                    Say ("  [interp] 已完成块 {0}/{1} 含损坏/空 JPEG {2} 张（共 {3} 张），移除 .done 后重算" -f ($ci+1), $totalChunks, $badDone, $ofCheck.Count)
+                    Remove-Item -LiteralPath $chunkDir -Recurse -Force -ErrorAction SilentlyContinue
+                } else {
+                    Say ("  [interp] 块 {0}/{1} 已完成，跳过" -f ($ci+1), $totalChunks)
+                    continue
+                }
             }
             # 每块处理源帧 s..e（take 帧）；非末块额外带下一源帧 e+1 作为前瞻，RIFE 才能插出 s..e 末尾的过渡帧
             $s = $ci * $chunk
@@ -581,8 +606,11 @@ foreach ($file in $inputs) {
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             $r = Invoke-Native -Exe $RIFE -ArgList @('-i',$inDir,'-o',$oDir,'-n',"$rifeN",'-f','%08d.jpg','-q','95','-m',$RIFEM,'-g','0') -Label 'rife'
             $sw.Stop()
-            $got = @(Get-ChildItem -LiteralPath $oDir -Filter *.jpg).Count
-            Say ("  [interp] 块 {0} 完成 {1}/{2} 帧（保留 {3}）{4:N0}s exit={5}" -f $ci, $got, $rifeN, $keep, $sw.Elapsed.TotalSeconds, $r.Code)
+            $oFilesGot = @(Get-ChildItem -LiteralPath $oDir -Filter *.jpg -ErrorAction SilentlyContinue)
+            $badGot = 0
+            foreach ($gf in $oFilesGot) { if (-not (Test-JpegFile $gf.FullName)) { $badGot++ } }
+            $got = $oFilesGot.Count - $badGot
+            Say ("  [interp] 块 {0} 完成 {1}/{2} 帧（保留 {3}）{4:N0}s exit={5} 坏帧={6}" -f $ci, $got, $rifeN, $keep, $sw.Elapsed.TotalSeconds, $r.Code, $badGot)
             $doneChunks = 0
             for ($xi = 0; $xi -lt $totalChunks; $xi++) {
                 if (Test-Path -LiteralPath (Join-Path $dir ("w\c{0:D3}\.done" -f $xi))) { $doneChunks++ }
@@ -594,13 +622,13 @@ foreach ($file in $inputs) {
             if ($rateI -gt 0) { $etaI = ($totalChunks - $doneChunks) / $rateI }
             $pctI = $doneChunks / [double]$totalChunks
             Say ("  [interp] 进度 {0}/{1} 块（{2:P0}） 已用 {3} 剩余约 {4} 预计 {5} 完成" -f $doneChunks, $totalChunks, $pctI, (Fmt-Sec $elapsedI), (Fmt-Sec $etaI), (Get-Date).AddSeconds([math]::Max(0,$etaI)).ToString('HH:mm'))
-            if ($got -ne $rifeN -or $r.Code -ne 0) {
+            if ($got -ne $rifeN -or $r.Code -ne 0 -or $badGot -gt 0) {
                 $try = 0
                 if ($chunkTries.ContainsKey($ci)) { $try = $chunkTries[$ci] }
                 $try++
                 $chunkTries[$ci] = $try
                 $gpuEv = @(Get-GpuFaultEvents -Since $attemptStart)
-                Say ("  [interp] 块 {0} 不完整（{1}/{2} 帧，exit={3}，第 {4} 次），清理后重跑本块" -f ($ci+1), $got, $rifeN, $r.Code, $try)
+                Say ("  [interp] 块 {0} 不完整（有效 {1}/{2} 帧，坏帧 {5}，exit={3}，第 {4} 次），清理后重跑本块" -f ($ci+1), $got, $rifeN, $r.Code, $try, $badGot)
                 if ($gpuEv.Count -gt 0) { Say ("  [gpu] 块 {0} 期间新增 nvlddmkm 153 共 {1} 条，最近 {2}" -f ($ci+1), $gpuEv.Count, $gpuEv[-1].TimeCreated.ToString('HH:mm:ss')); Wait-GpuCooldown 60 ("GPU 驱动瞬态错误（nvlddmkm 153）") }
                 Remove-Item -LiteralPath $chunkDir -Recurse -Force -ErrorAction SilentlyContinue
                 if ($try -ge 4) {
@@ -614,47 +642,48 @@ foreach ($file in $inputs) {
                 continue
             }
 
-            # 黑帧检测：只检查本块会保留的前 keep 帧；源本身黑的帧不算崩坏
+            # 黑帧检测：只检查本块会保留的前 keep 帧；源黑闪/其邻域过渡帧算合法暗帧，不算崩坏
             $yout = & $FFMPEG -v error -framerate 1 -i (Join-Path ($oDir.Replace('%','%%')) "%08d.jpg") -frames:v $keep -vf "signalstats,metadata=print:file=-" -f null - 2>&1
             $yvals = @($yout | Select-String "YAVG" | ForEach-Object { [double](($_.Line -split "=")[1]) })
             $scan = $yvals.Count
             $blacks = 0
             $srcDark = 0
             $badOut = @()
+            $srcLum = @()
             if ($scan -gt 0) {
+                $inPat = Join-Path ($inDir.Replace('%','%%')) "%06d.jpg"
+                $sin = & $FFMPEG -v error -framerate 1 -start_number 1 -i $inPat -vf "signalstats,metadata=print:file=-" -f null - 2>&1
+                $srcLum = @($sin | Select-String "YAVG" | ForEach-Object { [double](($_.Line -split "=")[1]) })
+            }
+            if ($scan -gt 0 -and $srcLum.Count -gt 0) {
+                $nearRadius = 2
                 for ($j = 0; $j -lt $yvals.Count; $j++) {
                     if ($yvals[$j] -ge 5.0) { continue }
                     $blacks++
-                    $badOut += $j
-                    $si = $s + [int][math]::Floor($j / [double]$ratioEff)
-                    if ($si -gt $e) { $si = $e }
-                    if ($si -lt $allFrames.Count) {
-                        $sout = & $FFMPEG -v error -i $allFrames[$si].FullName -vf "signalstats,metadata=print:file=-" -f null - 2>&1
-                        $sv = @($sout | Select-String "YAVG" | ForEach-Object { [double](($_.Line -split "=")[1]) })
-                        if ($sv.Count -gt 0 -and $sv[0] -lt 5.0) { $srcDark++ }
+                    $srcPos = $s + ($j / [double]$ratioEff)
+                    $c0 = [int][math]::Floor($srcPos) - $s
+                    $nearDark = $false
+                    for ($k = $c0 - $nearRadius; $k -le $c0 + $nearRadius + 1; $k++) {
+                        if ($k -ge 0 -and $k -lt $srcLum.Count -and $srcLum[$k] -lt 5.0) { $nearDark = $true; break }
                     }
+                    if ($nearDark) { $srcDark++ } else { $badOut += $j }
                 }
+            } elseif ($scan -gt 0) {
+                # 无法读取源亮度时保守处理：不把黑帧当崩坏，避免误杀
+                $srcDark = $blacks
             }
-            $realBlacks = $blacks - $srcDark
-            if ($realBlacks -lt 0) { $realBlacks = 0 }
+            $realBlacks = $badOut.Count
             $blackRate = 0.0
             if ($scan -gt 0) { $blackRate = $realBlacks / [double]$scan }
-            if ($scan -gt 0) { Say ("  [interp] 块 {0} 黑帧 {1}（其中 {2} 帧源本来就是黑的，判崩 {3}，{4:P1}）" -f ($ci+1), $blacks, $srcDark, $realBlacks, $blackRate) }
+            if ($scan -gt 0) { Say ("  [interp] 块 {0} 黑帧 {1}（其中 {2} 帧邻域源黑合法，判崩 {3}，{4:P1}）" -f ($ci+1), $blacks, $srcDark, $realBlacks, $blackRate) }
             if ($badOut.Count -gt 0 -and $blackRate -le ($BlackTol / 100.0)) {
                 $patched = 0
                 foreach ($j in $badOut) {
-                    $si3 = $s + [int][math]::Floor($j / [double]$ratioEff)
-                    if ($si3 -gt $e) { $si3 = $e }
-                    if ($si3 -lt $allFrames.Count) {
-                        $sout3 = & $FFMPEG -v error -i $allFrames[$si3].FullName -vf "signalstats,metadata=print:file=-" -f null - 2>&1
-                        $sv3 = @($sout3 | Select-String "YAVG" | ForEach-Object { [double](($_.Line -split "=")[1]) })
-                        if ($sv3.Count -gt 0 -and $sv3[0] -lt 5.0) { continue }
-                    }
                     $dstImg = Join-Path $oDir ("{0:D8}.jpg" -f ($j + 1))
                     $preIdx = $j
                     if ($preIdx -lt 1) { $preIdx = 1 }
                     $srcImg2 = Join-Path $oDir ("{0:D8}.jpg" -f $preIdx)
-                    if ((Test-Path -LiteralPath $srcImg2) -and (Test-Path -LiteralPath $dstImg)) {
+                    if ((Test-JpegFile $srcImg2) -and (Test-Path -LiteralPath $dstImg)) {
                         Copy-Item -LiteralPath $srcImg2 -Destination $dstImg -Force
                         $patched++
                     }
@@ -758,6 +787,15 @@ foreach ($file in $inputs) {
             }
         }
         $outCount = @(Get-ChildItem -LiteralPath $outDir -Filter *.jpg).Count
+        $badAsm = 0
+        foreach ($af in @(Get-ChildItem -LiteralPath $outDir -Filter *.jpg -ErrorAction SilentlyContinue)) { if (-not (Test-JpegFile $af.FullName)) { $badAsm++ } }
+        if ($badAsm -gt 0) {
+            $state.failures += "badassemble $badAsm"
+            Save-State $statePath $state
+            Say ("  [interp] 拼出的帧中有损坏/空 JPEG {0} 张，拒绝进入编码" -f $badAsm)
+            $fileFail = $true
+            break
+        }
         Say "  [interp] 拼出 $outCount 帧"
         $secInterp = ((Get-Date) - $tFile).TotalSeconds
         if ($outCount -gt 0 -and $outCount -ne $target -and [math]::Abs($outCount - $target) -le $totalChunks) {
@@ -1045,6 +1083,7 @@ foreach ($file in $inputs) {
         $videoSource = $srDir
     }
 
+    $targetFrames = [int]$state.targetFrames
     # 成片若存在但读不出流（上次编码被中断留下的残片），先删掉重编
     if (Test-Path -LiteralPath $finalOut) {
         $chk = & $FFPROBE -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 $finalOut 2>$null
@@ -1064,12 +1103,22 @@ foreach ($file in $inputs) {
     # 编码前确认中间帧数量够，否则回到拼接阶段重来，避免编出缺帧的成片
     $encFps = if ($NoInterp) { $srcFps.ToString('0.######',[System.Globalization.CultureInfo]::InvariantCulture) } else { [string]$TargetFps }
     if (-not (Test-Path -LiteralPath $finalOut)) {
-        $haveFrames = @(Get-ChildItem -LiteralPath $videoSource -Filter *.jpg -EA SilentlyContinue).Count
-        if ($haveFrames -lt $targetFrames) {
-            Say ("  [encode] 中间帧只有 {0}/{1}，不足，回到补帧阶段" -f $haveFrames, $targetFrames)
+        $frameFiles = @(Get-ChildItem -LiteralPath $videoSource -Filter *.jpg -EA SilentlyContinue)
+        $haveFrames = $frameFiles.Count
+        $badEnc = 0
+        $isInterpSource = $false
+        try { $isInterpSource = ([IO.Path]::GetFullPath($videoSource).TrimEnd('\') -eq [IO.Path]::GetFullPath($outDir).TrimEnd('\')) } catch { }
+        foreach ($ef in $frameFiles) {
+            if (-not (Test-JpegFile $ef.FullName)) {
+                $badEnc++
+                if ($isInterpSource) { Remove-Item -LiteralPath $ef.FullName -Force -ErrorAction SilentlyContinue }
+            }
+        }
+        if ($haveFrames -lt $targetFrames -or $badEnc -gt 0) {
+            Say ("  [encode] 中间帧 {0}/{1}，损坏/空帧 {2}，无法安全编码，回到补帧阶段（坏帧将从分块重算）" -f $haveFrames, $targetFrames, $badEnc)
             $state.stage = 'interpolate'
             Save-State $statePath $state
-            $report += [pscustomobject]@{ File=$base; Status='FAIL'; Stage='encode'; Note=("frames {0}/{1}" -f $haveFrames, $targetFrames) }
+            $report += [pscustomobject]@{ File=$base; Status='FAIL'; Stage='encode'; Note=("frames {0}/{1} bad {2}" -f $haveFrames, $targetFrames, $badEnc) }
             $fileFail = $true
         }
     }

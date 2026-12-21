@@ -1,4 +1,4 @@
-# 更新日志
+﻿# 更新日志
 
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
@@ -15,6 +15,8 @@
 - 历史成品迁移：`【MMD】Gimme×Gimme_120fps.mp4` 移入 `E:\Video\Complete` 并更新元数据；补建 Electric Angel、Magnetic 缺失元数据（标记 `reconstructed`）。
 
 ### Fixed
+- `ve.ps1`：补帧分块/拼接/编码前校验 JPEG 真实有效性（SOI/EOI/大小），0 字节或截断坏帧不再被当作有效帧计数；损坏 `.done` 块自动重算、编码前坏帧删除并回退补帧阶段；顺带修正编码前校验中未定义的 `$targetFrames`（改为 `state.targetFrames`），已有残片帧数检查现在真正生效。
+- `ve.ps1`：黑帧检测由“仅查单个映射源帧”改为预读源块亮度并接受 ±2 帧邻域内存在源黑帧的过渡暗帧，避免源本身黑闪导致补帧正常块被连续误判失败（合成 50fps 暗场黑闪测试：修复前判崩 4/73 连续5次失败，修复后判崩 0/73 一次通过，288/288 帧）。
 - 修复 GUI 自动队列进度显示误导：无超分任务时补帧阶段按 83% 权重计入总进度（与实际阶段匹配），有超分仍按 58%；ETA 改为只在完成块数增加时更新速率、空闲不再衰减到 0，不再出现“剩约 674 小时”与长期停留在 38% 的假进度。
 - 修复 GUI 长时间运行后自动队列日志越积越慢直至无响应：`Update-AutoLog`/`Update-LiveLog` 由尾 300 行滑窗比对改为按行号增量追加，并以 `FileShare.ReadWrite` 读取被 worker 占用的日志文件；日志框保留上限 16 万字符（超限裁剪到约 12 万），不再每 1.5 秒重复追加数百行。
 
