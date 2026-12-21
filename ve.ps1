@@ -481,8 +481,11 @@ foreach ($file in $inputs) {
     $pxTotal = 0
     if ($vs.width -and $vs.height) { $pxTotal = [int]$vs.width * [int]$vs.height }
     $autoChunk = 300
-    if ($pxTotal -gt 4000000) { $autoChunk = 30 }
+    if ($pxTotal -gt 4000000) { $autoChunk = 15 }
     elseif ($pxTotal -gt 1500000) { $autoChunk = 120 }
+    # 已有分块目录的续跑任务必须沿用原 chunkSize，否则块边界全部失配、旧 .done 块会错位
+    $hasChunkDirs = @(Get-ChildItem -LiteralPath (Join-Path $dir 'w') -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^c\d{3}$' }).Count -gt 0
+    if ($hasChunkDirs) { $autoChunk = [int]$state.chunkSize }
     if ($state.chunkSize -gt $autoChunk) {
         Say ("  [interp] {0}x{1} 源，块大小 {2} -> {3}（大块会吐黑帧）" -f $vs.width, $vs.height, $state.chunkSize, $autoChunk)
         $state.chunkSize = $autoChunk
