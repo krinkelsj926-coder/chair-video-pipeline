@@ -306,3 +306,18 @@
 - 修复：ve.ps1 超分前在 %TEMP% 建 `chair_sr_<PID>_<rand>in`、`out` 短 ASCII junction 指向真实 sr 入/出目录，Real-ESRGAN 的 -i/-o 改传 junction 路径；结束后 Directory.Delete 联接再删临时根目录；junction 创建失败自动回退原路径。
 - 验证：生日任务隔离重试（D:/dsh/work/video/_retry_birthday，legacy 参数，-NoDeliver）superres 1472/1472 exit=0（241s），成片 2160x3840 120fps HEVC 1472 帧 12.266s + AAC 12.267s，退出 0 总 583s，附件已内嵌；队列保持暂停未动。
 - 详细根因记录：D:/dsh/work/video/Chair_失败项根因_生日emoji路径_20261222.md
+
+第四十二节 2026-12-22 保留源视频起始时间戳，修复成片音画提前偏移
+======================================================================
+问题：源视频流首帧 start_time 常比音轨晚 0.066–0.100s（常见于 nicovideo/YouTube 下载的 MP4：AAC 从 0 开始、视频首帧 PTS 为 0.066/0.069/0.1s）。Chair 拆帧得到 JPEG 序列后按 0 重新编码，成片视频 start_time=0，而音轨仍从 0 开始，导致整段画面相对音轨提前约 66–100ms；Topaz 对照实验最初按绝对时间 -ss 抽帧也受此影响，出现 ~69ms 错位对比（已按内容帧重做对齐并更正报告）。
+修复（ve.ps1）：
+  1) probe 增加读取视频流 start_time、音频流 start_time 与 format.start_time；音频探测增加 start_time。
+  2) 有音轨时 videoStartRaw = 视频 start_time - 所选音轨 start_time；无音轨时用 format.start_time 作基准。正值 >=0.004s 记入 videoStartOffset（6 位小数）并输出 [probe] 日志；负值或极小值暂保持旧行为。
+  3) 编码滤镜链末尾追加 setpts=PTS+<offset>/TB（仅 offset>0 时），保留成片视频流起始时间；带音轨时封装 -t 裁剪时长改为 targetDurSec + videoStartOffset，避免裁掉尾部画面帧。
+  4) meta.json 的 source 增加 videoStartOffsetSec，便于后续核对。
+验证：
+  - 合成 0.1s 偏移源（视频 30fps 30 帧 start_time=0.1、音频 start_time=0，format 1.1s）经 ve.ps1 -NoInterp 跑通：输出 video start_time=0.100000、duration 1.000、30 帧，format 1.100s，state=done；meta.source.videoStartOffsetSec=0.1。
+  - 零偏移源回归：输出 video start_time=0.000、duration 1.000、30 帧，format 1.000s，meta offset=0。
+  - 扫描 E:/Video/Change 37 个源：12 个 sm* 源存在 0.066/0.069/0.100s 视频晚于音轨偏移（其余 25 个为 0）；说明该问题在现队列源中占比约 1/3，后续新任务将自动保留偏移；此前已生成成片需单独评估是否重封装补偏移。
+注意：此前已生成的成片（例如 sm45651311、sm46146101）视频 start_time 为 0，若需要与原源音画完全对齐，可在不重编码画面的前提下用偏移重封装（待确认是否批量修）。
+脚本语法：ve.ps1 Parser errors=0；dev-check -Ci -SkipAnalyzer 9 passed。

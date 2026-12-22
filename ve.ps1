@@ -161,7 +161,7 @@ foreach ($file in $inputs) {
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
     # ---- probe ----
-    $pj = & $FFPROBE -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,avg_frame_rate,nb_frames,duration,sample_aspect_ratio -show_entries format=duration -of json $file.FullName 2>$null | ConvertFrom-Json
+    $pj = & $FFPROBE -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,avg_frame_rate,nb_frames,duration,sample_aspect_ratio,start_time -show_entries format=duration,start_time -of json $file.FullName 2>$null | ConvertFrom-Json
     $vs = $pj.streams[0]
     if ($null -eq $vs -or -not $vs.width -or -not $vs.height) {
         Say ("  [skip] 无视频流或探测失败：{0}" -f $file.Name)
@@ -207,7 +207,7 @@ foreach ($file in $inputs) {
     if ([string]$vs.sample_aspect_ratio -match '^(\d+):(\d+)$' -and [int]$Matches[1] -gt 0 -and [int]$Matches[2] -gt 0) { $srcSar = ("{0}/{1}" -f [int]$Matches[1], [int]$Matches[2]) }
     $srcHasAudio = $false; $srcAudioSel = 0; $srcAudioCount = 0
     try {
-        $pa = & $FFPROBE -v error -select_streams a -show_entries stream=index,codec_name,duration:stream_disposition=default -of json $file.FullName 2>$null | ConvertFrom-Json
+        $pa = & $FFPROBE -v error -select_streams a -show_entries stream=index,codec_name,duration,start_time:stream_disposition=default -of json $file.FullName 2>$null | ConvertFrom-Json
         $aStreams = @($pa.streams)
         $srcAudioCount = $aStreams.Count
         if ($srcAudioCount -gt 0) {
@@ -217,6 +217,31 @@ foreach ($file in $inputs) {
             }
         }
     } catch { }
+
+    # ---- 源起始时间戳偏移：保留源视频首帧相对音轨的起始差（避免成片 A/V 提前/错位）----
+    $srcVideoStart = 0.0
+    if ($null -ne $vs.start_time -and ([string]$vs.start_time) -match '^-?\d+(\.\d+)?$') {
+        try { $srcVideoStart = [double]::Parse([string]$vs.start_time, [System.Globalization.CultureInfo]::InvariantCulture) } catch { }
+    }
+    $srcFmtStart = 0.0
+    if ($null -ne $pj.format.start_time -and ([string]$pj.format.start_time) -match '^-?\d+(\.\d+)?$') {
+        try { $srcFmtStart = [double]::Parse([string]$pj.format.start_time, [System.Globalization.CultureInfo]::InvariantCulture) } catch { }
+    }
+    $srcAudioStart = $srcFmtStart
+    if ($srcHasAudio -and $aStreams -and $aStreams.Count -gt $srcAudioSel) {
+        $ast = $aStreams[$srcAudioSel].start_time
+        if ($null -ne $ast -and ([string]$ast) -match '^-?\d+(\.\d+)?$') {
+            try { $srcAudioStart = [double]::Parse([string]$ast, [System.Globalization.CultureInfo]::InvariantCulture) } catch { }
+        }
+    }
+    $videoStartRaw = $srcVideoStart - $(if ($srcHasAudio) { $srcAudioStart } else { $srcFmtStart })
+    $videoStartOffset = 0.0
+    if ($videoStartRaw -gt 0.004) {
+        $videoStartOffset = [math]::Round($videoStartRaw, 6)
+        Say ("  [probe] 源视频首帧晚于音轨 {0:N3}s；成片将保留该起始偏移（维持 A/V 同步）" -f $videoStartOffset)
+    } elseif ($videoStartRaw -lt -0.004) {
+        Say ("  [probe] 源视频首帧早于音轨 {0:N3}s；当前仅保留正向视频延迟，保持旧行为" -f ([math]::Abs($videoStartRaw)))
+    }
 
     # ---- state ----
     $srcSize = [long]$file.Length
@@ -1208,6 +1233,10 @@ foreach ($file in $inputs) {
         if ($Cas -gt 0) { $vfColor = $vfColor + (",cas=strength=" + $Cas.ToString([System.Globalization.CultureInfo]::InvariantCulture)) }
         if ($Dither -gt 0) { $vfColor = $vfColor + (",noise=alls=" + $Dither + ":allf=t+u") }
         $vfColor = $vfColor + ",setsar=" + $srcSar + ",setparams=color_primaries=${cp}:color_trc=${ct}:colorspace=${cs}:range=tv"
+        if ($videoStartOffset -gt 0) {
+            $offStr = $videoStartOffset.ToString('0.######', [System.Globalization.CultureInfo]::InvariantCulture)
+            $vfColor = $vfColor + (",setpts=PTS+" + $offStr + "/TB")
+        }
         Say ("  [encode] 色彩标记: " + ($colorArgs -join ' '))
         $progFile = Join-Path $outDir '.encode_progress.txt'
         if (Test-Path -LiteralPath $progFile) { Remove-Item $progFile -Force -EA SilentlyContinue }
@@ -1256,7 +1285,7 @@ foreach ($file in $inputs) {
         elseif ($TargetFps -gt 0) { $targetDurSec = [double]$state.targetFrames / [double]$TargetFps }
         $trimArg = @()
         if ($hasAudio -and $targetDurSec -gt 0) {
-            $trimStr = ($targetDurSec + 0.0005).ToString('0.######',[System.Globalization.CultureInfo]::InvariantCulture)
+            $trimStr = ($targetDurSec + $videoStartOffset + 0.0005).ToString('0.######',[System.Globalization.CultureInfo]::InvariantCulture)
             $trimArg = @('-t', $trimStr)
         }
         # 编码档位：preview=NVEnc HEVC p7 cq20（快，约 8 分钟/片）；archive=AV1 NVEnc p7 cq34（快且体积小 23%，画质略优）
@@ -1527,7 +1556,7 @@ foreach ($file in $inputs) {
             video = [ordered]@{ codec=$outCodec; width=$outW; height=$outH; fps=$vr; frames=$vf; duration=[math]::Round($vd,3); sizeMB=[math]::Round($outLen/1MB,2); bitrateMbps=$outMbps; sar=$vSarOut }
             audio = [ordered]@{ present=($ad -gt 0); duration=[math]::Round($ad,3); codec='AAC'; bitrate='256k' }
             quality = [ordered]@{ blackSegments=$black; verify='passed' }
-            source = [ordered]@{ path=$file.FullName; sizeMB=[math]::Round($srcSize/1MB,2); frames=$frameCount; srcFps=$srcFps; srcVideoDur=[math]::Round($srcVideoDur,3) }
+            source = [ordered]@{ path=$file.FullName; sizeMB=[math]::Round($srcSize/1MB,2); frames=$frameCount; srcFps=$srcFps; srcVideoDur=[math]::Round($srcVideoDur,3); videoStartOffsetSec=[math]::Round([double]$videoStartOffset,6) }
             params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize }
             timing = [ordered]@{ totalSec=[int]((Get-Date) - $tFile).TotalSeconds; interpSec=[int]$secInterp; superresSec=[int]$secSr; encodeSec=[int]$secEncode }
             tags = @('chair','video','4k120')

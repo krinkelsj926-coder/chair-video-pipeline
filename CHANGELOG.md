@@ -15,6 +15,7 @@
 - 历史成品迁移：`【MMD】Gimme×Gimme_120fps.mp4` 移入 `E:\Video\Complete` 并更新元数据；补建 Electric Angel、Magnetic 缺失元数据（标记 `reconstructed`）。
 
 ### Fixed
+- `ve.ps1`：保留源视频首帧相对音轨的正向起始偏移（如 0.066–0.100s；此前拆帧重编后视频 start_time 归零，导致成片画面相对音轨提前约 69ms）。探测 video/audio `start_time`，编码滤镜追加 `setpts=PTS+offset/TB`，封装裁剪时长同步加上偏移；`meta.source.videoStartOffsetSec` 记录偏移。合成 0.1s 偏移样本回归：输出 video start_time=0.100000、30 帧、format 1.100s；零偏移样本保持 0.000/1.000s。
 - `ve.ps1`：Real-ESRGAN（ncnn）在含 emoji/代理对或超长路径输出 jpg 时 0xC0000409 崩溃（初音未来的生日第二天任务 superres 0/1472 帧）；超分阶段改用 `%TEMP%` 短 ASCII junction 传递 `-i/-o`，结束后清理联接。隔离重跑生日任务成功：1472 帧 12.266s 2160x3840 120fps，exit 0（583s）。
 - ve.ps1: 修复 `-NoDeliver` 分支给状态对象新增 `deliveredOutput` 属性时的 setter 异常（改用 Add-Member -Force）。
 - `ve.ps1`：补帧分块/拼接/编码前校验 JPEG 真实有效性（SOI/EOI/大小），0 字节或截断坏帧不再被当作有效帧计数；损坏 `.done` 块自动重算、编码前坏帧删除并回退补帧阶段；顺带修正编码前校验中未定义的 `$targetFrames`（改为 `state.targetFrames`），已有残片帧数检查现在真正生效。
