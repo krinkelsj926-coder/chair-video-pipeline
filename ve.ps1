@@ -994,8 +994,25 @@ foreach ($file in $inputs) {
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             $esrErr = Join-Path $OutRoot 'esrgan.err.log'
             $esrOut = Join-Path $OutRoot 'esrgan.out.log'
+            # Real-ESRGAN (ncnn) 在含 emoji/代理对或超长路径下保存 jpg 会 0xC0000409 崩溃且 0 帧；
+            # 统一通过 TEMP 下的短 ASCII 目录联接（junction）传入/传出，避开其 Windows 路径缺陷。
+            $srLinkRoot = Join-Path $env:TEMP ("chair_sr_{0}_{1}" -f $PID,([guid]::NewGuid().ToString('N').Substring(0,8)))
+            $srLinkIn = Join-Path $srLinkRoot 'in'
+            $srLinkOut = Join-Path $srLinkRoot 'out'
+            $srEsrIn = $srInDir
+            $srEsrOut = $srDir
+            $srLinkOk = $false
+            try {
+                New-Item -ItemType Directory -Path $srLinkRoot -Force -ErrorAction Stop | Out-Null
+                New-Item -ItemType Junction -Path $srLinkIn -Target $srInDir -ErrorAction Stop | Out-Null
+                New-Item -ItemType Junction -Path $srLinkOut -Target $srDir -ErrorAction Stop | Out-Null
+                $srEsrIn = $srLinkIn; $srEsrOut = $srLinkOut; $srLinkOk = $true
+                Say '  [superres] 使用短 ASCII 路径联接调用 Real-ESRGAN（规避 emoji/超长路径写入崩溃）'
+            } catch {
+                Say ('  [superres] 短路径联接创建失败，回退原路径: ' + $_.Exception.Message)
+            }
             $esrProc = Start-Process -FilePath $ESR `
-                -ArgumentList @('-i',(Quote-Arg $srInDir),'-o',(Quote-Arg $srDir),'-s',"$s",'-n','realesr-animevideov3','-m',(Quote-Arg $ESRM),'-g','0','-f','jpg') `
+                -ArgumentList @('-i',(Quote-Arg $srEsrIn),'-o',(Quote-Arg $srEsrOut),'-s',"$s",'-n','realesr-animevideov3','-m',(Quote-Arg $ESRM),'-g','0','-f','jpg') `
                 -PassThru -WindowStyle Hidden `
                 -RedirectStandardError $esrErr -RedirectStandardOutput $esrOut
             $null = $esrProc.Handle
@@ -1046,6 +1063,12 @@ foreach ($file in $inputs) {
                 }
             }
             $sw.Stop()
+            if ($srLinkOk -and $srLinkRoot -and (Test-Path -LiteralPath $srLinkRoot)) {
+                try {
+                    foreach ($lk in @($srLinkIn,$srLinkOut)) { try { if (Test-Path -LiteralPath $lk) { [System.IO.Directory]::Delete($lk) } } catch { } }
+                    try { [System.IO.Directory]::Delete($srLinkRoot) } catch { Remove-Item -LiteralPath $srLinkRoot -Force -Recurse -ErrorAction SilentlyContinue }
+                } catch { }
+            }
             $srFrameCount = @(Get-ChildItem -LiteralPath $srDir -Filter *.jpg).Count
             Say ("  [superres] 完成 {0}/{1} 帧 {2:N0}s exit={3}" -f $srFrameCount, $interpCount, $sw.Elapsed.TotalSeconds, $esrProc.ExitCode)
             $secSr = $sw.Elapsed.TotalSeconds

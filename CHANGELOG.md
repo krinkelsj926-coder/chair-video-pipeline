@@ -15,6 +15,7 @@
 - 历史成品迁移：`【MMD】Gimme×Gimme_120fps.mp4` 移入 `E:\Video\Complete` 并更新元数据；补建 Electric Angel、Magnetic 缺失元数据（标记 `reconstructed`）。
 
 ### Fixed
+- `ve.ps1`：Real-ESRGAN（ncnn）在含 emoji/代理对或超长路径输出 jpg 时 0xC0000409 崩溃（初音未来的生日第二天任务 superres 0/1472 帧）；超分阶段改用 `%TEMP%` 短 ASCII junction 传递 `-i/-o`，结束后清理联接。隔离重跑生日任务成功：1472 帧 12.266s 2160x3840 120fps，exit 0（583s）。
 - ve.ps1: 修复 `-NoDeliver` 分支给状态对象新增 `deliveredOutput` 属性时的 setter 异常（改用 Add-Member -Force）。
 - `ve.ps1`：补帧分块/拼接/编码前校验 JPEG 真实有效性（SOI/EOI/大小），0 字节或截断坏帧不再被当作有效帧计数；损坏 `.done` 块自动重算、编码前坏帧删除并回退补帧阶段；顺带修正编码前校验中未定义的 `$targetFrames`（改为 `state.targetFrames`），已有残片帧数检查现在真正生效。
 - `ve.ps1`：黑帧检测由“仅查单个映射源帧”改为预读源块亮度并接受 ±2 帧邻域内存在源黑帧的过渡暗帧，避免源本身黑闪导致补帧正常块被连续误判失败（合成 50fps 暗场黑闪测试：修复前判崩 4/73 连续5次失败，修复后判崩 0/73 一次通过，288/288 帧）。

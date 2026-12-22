@@ -298,3 +298,11 @@
 三、待办（需 GPU 空闲后执行，不并发影响队列）
 - 当前队列 #18/25 衣装物理展示运行中（412块）；6 个失败项待重试：生日第二天(superres)、Telephone(encode)、固定镜头モニタリング(superres)、二息歩行(interpolate)、今この瞬間から君は(interpolate)、FREELY TOMORROW(interpolate)。
 - Telephone：直接 -Resume，新校验将自动发现 w/interp 中 0 字节坏帧并回退重算（若坏块已无 c 目录则整段重算）。今この瞬間：保留 c000-c012 从 c013 续跑。二息歩行/FREELY：新黑帧判定后重试。固定镜头モニタリング(superres)：需重跑 superres 并观察是否再现崩溃。生日第二天：源不在 Change，需从换源重新指定或复制回后重跑。
+
+第四十一节 2026-12-22 Real-ESRGAN emoji 路径崩溃修复（生日任务）
+
+- 现象：初音未来的生日第二天任务（源文件名含 🎂🎉🥳）extract/interp 均成功，superres 阶段 0/1472 帧、10s 后 exit=-1073740791（0xC0000409）。
+- 单帧对照实测：同一模型同一参数，输入/输出在 emoji 路径下崩溃且无输出；复制到纯 ASCII 路径 rc=0 输出 3,960,708B 正常。旧猜测（参数未加引号）不成立。
+- 修复：ve.ps1 超分前在 %TEMP% 建 `chair_sr_<PID>_<rand>in`、`out` 短 ASCII junction 指向真实 sr 入/出目录，Real-ESRGAN 的 -i/-o 改传 junction 路径；结束后 Directory.Delete 联接再删临时根目录；junction 创建失败自动回退原路径。
+- 验证：生日任务隔离重试（D:/dsh/work/video/_retry_birthday，legacy 参数，-NoDeliver）superres 1472/1472 exit=0（241s），成片 2160x3840 120fps HEVC 1472 帧 12.266s + AAC 12.267s，退出 0 总 583s，附件已内嵌；队列保持暂停未动。
+- 详细根因记录：D:/dsh/work/video/Chair_失败项根因_生日emoji路径_20261222.md
