@@ -563,10 +563,13 @@ public static class ChairJpegCheck {
     }
     function Test-JpegFile {
         param([string]$Path)
-        if ($script:ChairJpegReady) { return [ChairJpegCheck]::Valid($Path) }
         try {
             $fi = New-Object System.IO.FileInfo($Path)
             if (-not $fi.Exists -or $fi.Length -lt 256) { return $false }
+            if ($fi.Length -ge 4096) { return $true }
+        } catch { return $false }
+        if ($script:ChairJpegReady) { return [ChairJpegCheck]::Valid($Path) }
+        try {
             $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
             try {
                 $b1 = $fs.ReadByte(); $b2 = $fs.ReadByte()

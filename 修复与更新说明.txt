@@ -324,5 +324,6 @@
 
 第四十三节 2026-12-22 续跑校验加速（C# JPEG 校验助手）
   - 根因：Test-JpegFile 每张 JPEG 用 PowerShell 打开两次系统调用，续跑跳过 149 个已完成块时每块约 5–18s（F 盘冷目录/杀毒扫描放大）。
-  - 改动：ve.ps1 在首次调用时通过 Add-Type 一次性编译 `ChairJpegCheck.Valid(string)`（FileInfo 存在且 Length>=256、FileStream 共享读、头 FF D8、尾 FF D9），用 `$script:ChairJpegReady` 记忆编译结果，失败回退原 PowerShell 实现。
+  - 改动：ve.ps1 的 Test-JpegFile 增加快速长度判断：文件长度>=4096 字节直接视为有效，<256 直接判坏，仅 256–4095 字节的小文件才通过一次性编译的 C# 助手 `ChairJpegCheck.Valid` 检查 SOI/EOI（并保留 PowerShell 回退）；避免逐张打开大 JPEG 被冷盘/杀毒扫描拖慢。
+  - 实测：续跑跳过 nise 已完成块由约 5–18s/块 降到约 0.2–0.3s/块（46 块约 10 秒）；最终仍以编码前逐帧数量/损坏检查与 verify 兜底。
   - 验证：独立对 150 张已完成块 JPEG 校验耗时 11ms（原 PowerShell 慢路径约数秒）；Parser errors=0。
