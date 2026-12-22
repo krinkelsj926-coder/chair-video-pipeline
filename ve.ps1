@@ -536,8 +536,34 @@ foreach ($file in $inputs) {
         }
     }
 
+    if ($null -eq $script:ChairJpegReady) {
+        $script:ChairJpegReady = $false
+        try {
+            Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+public static class ChairJpegCheck {
+    public static bool Valid(string p) {
+        try {
+            var fi = new FileInfo(p);
+            if (!fi.Exists || fi.Length < 256) return false;
+            using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
+                int b1 = fs.ReadByte(), b2 = fs.ReadByte();
+                if (b1 != 0xFF || b2 != 0xD8) return false;
+                fs.Seek(-2, SeekOrigin.End);
+                int e1 = fs.ReadByte(), e2 = fs.ReadByte();
+                return (e1 == 0xFF && e2 == 0xD9);
+            }
+        } catch { return false; }
+    }
+}
+'@ -ErrorAction Stop | Out-Null
+            $script:ChairJpegReady = $true
+        } catch { $script:ChairJpegReady = $false }
+    }
     function Test-JpegFile {
         param([string]$Path)
+        if ($script:ChairJpegReady) { return [ChairJpegCheck]::Valid($Path) }
         try {
             $fi = New-Object System.IO.FileInfo($Path)
             if (-not $fi.Exists -or $fi.Length -lt 256) { return $false }

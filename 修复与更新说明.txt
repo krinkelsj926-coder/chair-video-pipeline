@@ -321,3 +321,8 @@
   - 扫描 E:/Video/Change 37 个源：12 个 sm* 源存在 0.066/0.069/0.100s 视频晚于音轨偏移（其余 25 个为 0）；说明该问题在现队列源中占比约 1/3，后续新任务将自动保留偏移；此前已生成成片需单独评估是否重封装补偏移。
 注意：此前已生成的成片（例如 sm45651311、sm46146101）视频 start_time 为 0，若需要与原源音画完全对齐，可在不重编码画面的前提下用偏移重封装（待确认是否批量修）。
 脚本语法：ve.ps1 Parser errors=0；dev-check -Ci -SkipAnalyzer 9 passed。
+
+第四十三节 2026-12-22 续跑校验加速（C# JPEG 校验助手）
+  - 根因：Test-JpegFile 每张 JPEG 用 PowerShell 打开两次系统调用，续跑跳过 149 个已完成块时每块约 5–18s（F 盘冷目录/杀毒扫描放大）。
+  - 改动：ve.ps1 在首次调用时通过 Add-Type 一次性编译 `ChairJpegCheck.Valid(string)`（FileInfo 存在且 Length>=256、FileStream 共享读、头 FF D8、尾 FF D9），用 `$script:ChairJpegReady` 记忆编译结果，失败回退原 PowerShell 实现。
+  - 验证：独立对 150 张已完成块 JPEG 校验耗时 11ms（原 PowerShell 慢路径约数秒）；Parser errors=0。

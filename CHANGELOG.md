@@ -6,6 +6,7 @@
 ## [Unreleased]
 
 ### Added
+- `ve.ps1` 续跑/编码前的 JPEG 校验改用一次性编译的 C# 助手 `ChairJpegCheck.Valid`（仍检查长度≥256、SOI/EOI 标识，失败时回退原 PowerShell 实现），大幅加快已完成分块的跳过校验。
 - 输出交付目录分离：`ve.ps1`、`auto_shortest_first.ps1`、`gui.ps1` 新增 `-DeliverDir`（默认 `E:\Video\Complete`）、`-MetaDir`（默认 `<DeliverDir>\_meta`）、`-NoDeliver`。
 - 成片交付采用暂存复制 + 大小校验 + 原子改名；写入 `state.deliveredOutput / metaOutput / workOutput`；交付失败记为 `Stage=deliver` 并保留工作目录成片，可 `-Resume` 重试；元数据 `output` 指向最终成片路径。
 - GUI 顶栏改为 `FINAL -> E:\Video\Complete\`，队列列表优先显示交付成片大小，处理完成后打开成品库目录；自动队列 DONE 日志与状态记录带交付路径和 meta 路径，并增加成品库盘空间检查。
