@@ -1488,7 +1488,7 @@ foreach ($file in $inputs) {
             continue
         }
     } else {
-        $state.deliveredOutput = $finalOut
+        $state | Add-Member -NotePropertyName deliveredOutput -NotePropertyValue $finalOut -Force
         $state | Add-Member -NotePropertyName metaOutput -NotePropertyValue $metaTarget -Force
         $state | Add-Member -NotePropertyName workOutput -NotePropertyValue $finalOut -Force
     }
