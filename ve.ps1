@@ -68,6 +68,51 @@ $RIFEM   = Join-Path $ChairRoot "tools\rife\rife-v4.26"
 $ESR     = Join-Path $ChairRoot "tools\realesrgan-ncnn\realesrgan-ncnn-vulkan.exe"
 $ESRM    = Join-Path $ChairRoot "tools\realesrgan-ncnn\models"
 
+if ($null -eq $script:ChairJpegReady) {
+    $script:ChairJpegReady = $false
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+public static class ChairJpegCheck {
+public static bool Valid(string p) {
+    try {
+        var fi = new FileInfo(p);
+        if (!fi.Exists || fi.Length < 256) return false;
+        using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
+            int b1 = fs.ReadByte(), b2 = fs.ReadByte();
+            if (b1 != 0xFF || b2 != 0xD8) return false;
+            fs.Seek(-2, SeekOrigin.End);
+            int e1 = fs.ReadByte(), e2 = fs.ReadByte();
+            return (e1 == 0xFF && e2 == 0xD9);
+        }
+    } catch { return false; }
+}
+}
+'@ -ErrorAction Stop | Out-Null
+        $script:ChairJpegReady = $true
+    } catch { $script:ChairJpegReady = $false }
+}
+function Test-JpegFile {
+    param([string]$Path)
+    try {
+        $fi = New-Object System.IO.FileInfo($Path)
+        if (-not $fi.Exists -or $fi.Length -lt 256) { return $false }
+        if ($fi.Length -ge 4096) { return $true }
+    } catch { return $false }
+    if ($script:ChairJpegReady) { return [ChairJpegCheck]::Valid($Path) }
+    try {
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            $b1 = $fs.ReadByte(); $b2 = $fs.ReadByte()
+            if ($b1 -ne 0xFF -or $b2 -ne 0xD8) { return $false }
+            [void]$fs.Seek(-2, [System.IO.SeekOrigin]::End)
+            $e1 = $fs.ReadByte(); $e2 = $fs.ReadByte()
+            return ($e1 -eq 0xFF -and $e2 -eq 0xD9)
+        } finally { $fs.Close() }
+    } catch { return $false }
+}
+
 function Now { Get-Date -Format 'yyyy-MM-dd HH:mm:ss' }
 function Fmt-Sec([double]$s) {
     if ($s -lt 0 -or [double]::IsNaN($s) -or [double]::IsInfinity($s)) { return '?' }
@@ -534,51 +579,6 @@ foreach ($file in $inputs) {
             if (Test-Path -LiteralPath $outDir) { Get-ChildItem -LiteralPath $outDir -Filter *.jpg -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }
             New-Item -ItemType File -Path $chunkV2 -Force | Out-Null
         }
-    }
-
-    if ($null -eq $script:ChairJpegReady) {
-        $script:ChairJpegReady = $false
-        try {
-            Add-Type -TypeDefinition @'
-using System;
-using System.IO;
-public static class ChairJpegCheck {
-    public static bool Valid(string p) {
-        try {
-            var fi = new FileInfo(p);
-            if (!fi.Exists || fi.Length < 256) return false;
-            using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
-                int b1 = fs.ReadByte(), b2 = fs.ReadByte();
-                if (b1 != 0xFF || b2 != 0xD8) return false;
-                fs.Seek(-2, SeekOrigin.End);
-                int e1 = fs.ReadByte(), e2 = fs.ReadByte();
-                return (e1 == 0xFF && e2 == 0xD9);
-            }
-        } catch { return false; }
-    }
-}
-'@ -ErrorAction Stop | Out-Null
-            $script:ChairJpegReady = $true
-        } catch { $script:ChairJpegReady = $false }
-    }
-    function Test-JpegFile {
-        param([string]$Path)
-        try {
-            $fi = New-Object System.IO.FileInfo($Path)
-            if (-not $fi.Exists -or $fi.Length -lt 256) { return $false }
-            if ($fi.Length -ge 4096) { return $true }
-        } catch { return $false }
-        if ($script:ChairJpegReady) { return [ChairJpegCheck]::Valid($Path) }
-        try {
-            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-            try {
-                $b1 = $fs.ReadByte(); $b2 = $fs.ReadByte()
-                if ($b1 -ne 0xFF -or $b2 -ne 0xD8) { return $false }
-                [void]$fs.Seek(-2, [System.IO.SeekOrigin]::End)
-                $e1 = $fs.ReadByte(); $e2 = $fs.ReadByte()
-                return ($e1 -eq 0xFF -and $e2 -eq 0xD9)
-            } finally { $fs.Close() }
-        } catch { return $false }
     }
 
     function Get-GpuFaultEvents {
@@ -1263,8 +1263,9 @@ public static class ChairJpegCheck {
         if ($Dither -gt 0) { $vfColor = $vfColor + (",noise=alls=" + $Dither + ":allf=t+u") }
         $vfColor = $vfColor + ",setsar=" + $srcSar + ",setparams=color_primaries=${cp}:color_trc=${ct}:colorspace=${cs}:range=tv"
         if ($videoStartOffset -gt 0) {
-            $offStr = $videoStartOffset.ToString('0.######', [System.Globalization.CultureInfo]::InvariantCulture)
-            $vfColor = $vfColor + (",setpts=PTS+" + $offStr + "/TB")
+            # 用 1/90000 的细时基再偏移，避免在图像序列 1/60 时基下截断（如 0.066s 被截成 0.050s）
+            $offTicks = [long][math]::Round($videoStartOffset * 90000.0)
+            $vfColor = $vfColor + (",settb=1/90000,setpts=PTS+" + $offTicks.ToString([System.Globalization.CultureInfo]::InvariantCulture))
         }
         Say ("  [encode] 色彩标记: " + ($colorArgs -join ' '))
         $progFile = Join-Path $outDir '.encode_progress.txt'

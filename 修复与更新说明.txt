@@ -327,3 +327,10 @@
   - 改动：ve.ps1 的 Test-JpegFile 增加快速长度判断：文件长度>=4096 字节直接视为有效，<256 直接判坏，仅 256–4095 字节的小文件才通过一次性编译的 C# 助手 `ChairJpegCheck.Valid` 检查 SOI/EOI（并保留 PowerShell 回退）；避免逐张打开大 JPEG 被冷盘/杀毒扫描拖慢。
   - 实测：续跑跳过 nise 已完成块由约 5–18s/块 降到约 1s/块（改用枚举自带 Length、避免逐文件元数据查询后 84 块约 11 秒）；最终仍以编码前逐帧数量/损坏检查与 verify 兜底。
   - 验证：独立对 150 张已完成块 JPEG 校验耗时 11ms（原 PowerShell 慢路径约数秒）；Parser errors=0。
+
+
+第四十四节 2026-12-22 起始时间戳精度修复（视频 A/V 偏移）
+- 问题：原 a8c9c42 在图像序列输入时基（如 1/60）下用 setpts=PTS+0.066/TB，3.96 格被截为 3 格，0.066s 实际输出成 0.050s，视频比音轨仍提前约 16ms，且 nise 源 start_time 为 0，导致用户看到 0.000 以为修复被回滚；代码本身未回滚。
+- 修复：改用 settb=1/90000,setpts=PTS+[round(offset*90000)] 整数滴答；Test-JpegFile 与 ChairJpegCheck 定义移至顶层函数区（修复 -NoInterp 路径 stderr Test-JpegFile 未定义）。
+- 实测：真实源 sm46146101（源 video start 0.066 / audio 0 / format 12.7333）输出 video start_time=0.066016、764 帧、12.733333s、audio 0/12.736s、format 12.799349s（源 format 12.799333）；合成视频晚 0.069s 源 60→120fps：输出 video start_time=0.066016、180 帧、audio 0、format 1.566016s，与源一致；测试 stderr 为空。
+- 注意：nise（二息歩行）源 video/audio/format start_time 均为 0，输出 0 是正确的；E:/Video/Change 中 12 个 sm 源带 0.066-0.100s 偏移，旧成片如需修复可 remux 补偏移（待定）。
