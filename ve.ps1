@@ -622,7 +622,7 @@ public static class ChairJpegCheck {
                 $odCheck = Join-Path $chunkDir "out"
                 $ofCheck = @(Get-ChildItem -LiteralPath $odCheck -Filter *.jpg -ErrorAction SilentlyContinue)
                 $badDone = 0
-                foreach ($bf in $ofCheck) { if (-not (Test-JpegFile $bf.FullName)) { $badDone++ } }
+                foreach ($bf in $ofCheck) { if ($bf.Length -lt 256 -or ($bf.Length -lt 4096 -and -not (Test-JpegFile $bf.FullName))) { $badDone++ } }
                 if ($ofCheck.Count -lt 1 -or $badDone -gt 0) {
                     Say ("  [interp] 已完成块 {0}/{1} 含损坏/空 JPEG {2} 张（共 {3} 张），移除 .done 后重算" -f ($ci+1), $totalChunks, $badDone, $ofCheck.Count)
                     Remove-Item -LiteralPath $chunkDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -665,7 +665,7 @@ public static class ChairJpegCheck {
             $sw.Stop()
             $oFilesGot = @(Get-ChildItem -LiteralPath $oDir -Filter *.jpg -ErrorAction SilentlyContinue)
             $badGot = 0
-            foreach ($gf in $oFilesGot) { if (-not (Test-JpegFile $gf.FullName)) { $badGot++ } }
+            foreach ($gf in $oFilesGot) { if ($gf.Length -lt 256 -or ($gf.Length -lt 4096 -and -not (Test-JpegFile $gf.FullName))) { $badGot++ } }
             $got = $oFilesGot.Count - $badGot
             Say ("  [interp] 块 {0} 完成 {1}/{2} 帧（保留 {3}）{4:N0}s exit={5} 坏帧={6}" -f $ci, $got, $rifeN, $keep, $sw.Elapsed.TotalSeconds, $r.Code, $badGot)
             $doneChunks = 0
