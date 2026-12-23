@@ -6,7 +6,7 @@
 ## [Unreleased]
 
 ### Added
-- 新增 `chair_mobile.ps1` 手机版适配工具：standard（1080p60 H.264 High@L4.2，10Mbps，AAC-LC 48k stereo 160k）/ lite（1080p30 High@L4.0，4.5Mbps，AAC 128k）/ uhd（2160p60 HEVC Main@L5.1 hvc1，20Mbps，AAC 192k）；横竖屏按显示比例自适应且不放大、MP4 faststart、GOP 2s、强制输出规格校验；实测竖屏 2160x3840→1080x1920、3:2→1620x1080、3840x1728 uhd 通过。
+- 新增 `chair_mobile.ps1` 手机版适配工具：增加 `standard120` 档（1080p120 H.264 High@L5.1，20M target/28M max/CQ17，AAC-LC 160k，后缀 `_mobile120.mp4`；样张 1620x1080 120fps 27.9Mbps，对齐主档 SSIM 0.9925/PSNR 45.63dB）；standard（1080p60 H.264 High@L4.2，10Mbps，AAC-LC 48k stereo 160k）/ lite（1080p30 High@L4.0，4.5Mbps，AAC 128k）/ uhd（2160p60 HEVC Main@L5.1 hvc1，20Mbps，AAC 192k）；横竖屏按显示比例自适应且不放大、MP4 faststart、GOP 2s、强制输出规格校验；实测竖屏 2160x3840→1080x1920、3:2→1620x1080、3840x1728 uhd 通过。
 - `ve.ps1` 的 `Test-JpegFile` 续跑/编码前校验提速：帧文件长度≥4096 时快速通过，长度<256 直接判坏，仅 256–4095 字节小文件再检查 SOI/EOI（一次性编译的 C# 助手 + 原 PowerShell 回退）；已完成块与 RIFE 输出直接用枚举得到的 `Length` 判断，不再为每张图额外发起文件元数据查询；仍由编码前检查与 verify 兜底，避免续跑跳过上百个已完成块时逐张打开 JPEG 被冷盘/杀毒拖慢。
 - 输出交付目录分离：`ve.ps1`、`auto_shortest_first.ps1`、`gui.ps1` 新增 `-DeliverDir`（默认 `E:\Video\Complete`）、`-MetaDir`（默认 `<DeliverDir>\_meta`）、`-NoDeliver`。
 - 成片交付采用暂存复制 + 大小校验 + 原子改名；写入 `state.deliveredOutput / metaOutput / workOutput`；交付失败记为 `Stage=deliver` 并保留工作目录成片，可 `-Resume` 重试；元数据 `output` 指向最终成片路径。

@@ -1,6 +1,6 @@
 ﻿param(
     [Parameter(Mandatory=$true)][string]$Video,
-    [ValidateSet('standard','lite','uhd')][string]$Tier = 'standard',
+    [ValidateSet('standard','standard120','lite','uhd')][string]$Tier = 'standard',
     [string]$OutDir = '',
     [string]$Base = '',
     [double]$Duration = 0,
@@ -72,6 +72,7 @@ if ($vdur -le 0) { throw '无法读取视频时长' }
 $outDur = $vdur; if ($Duration -gt 0 -and $Duration -lt $vdur) { $outDur = $Duration }
 $portrait = ($dispH -gt $dispW)
 $spec = switch ($Tier) {
+    'standard120' { @{ fps=120; maxW=1080; maxH=1920; landW=1920; landH=1080; codec='h264'; codecName='h264_nvenc'; profile='high'; level='5.1'; expectLevel=51; br=20.0; maxr=28.0; bufsize=40; abr=160; cq=17; suffix='_mobile120.mp4' } }
     'lite'     { @{ fps=30; maxW=1080; maxH=1920; landW=1920; landH=1080; codec='h264'; codecName='h264_nvenc'; profile='high'; level='4.0'; expectLevel=40; br=4.5; maxr=6.0; bufsize=9; abr=128; suffix='_mobile_lite.mp4' } }
     'uhd'      { @{ fps=60; maxW=2160; maxH=3840; landW=3840; landH=2160; codec='hevc'; codecName='hevc_nvenc'; profile='main'; level='5.1'; expectLevel=153; br=20.0; maxr=26.0; bufsize=40; abr=192; suffix='_mobile_uhd.mp4' } }
     default    { @{ fps=60; maxW=1080; maxH=1920; landW=1920; landH=1080; codec='h264'; codecName='h264_nvenc'; profile='high'; level='4.2'; expectLevel=42; br=10.0; maxr=14.0; bufsize=20; abr=160; suffix='_mobile.mp4' } }
@@ -84,14 +85,16 @@ $scale = [math]::Min([math]::Min($maxW / [double]$dispW, $maxH / [double]$dispH)
 $tw = [int]([math]::Round($dispW * $scale / 2.0) * 2); $th = [int]([math]::Round($dispH * $scale / 2.0) * 2)
 if ($tw -lt 16 -or $th -lt 16) { throw ('目标尺寸过小: ' + $tw + 'x' + $th) }
 $targetFps = [int]$spec.fps
-$fpsFilter = if ($targetFps -eq 60) { 'fps=60' } else { 'fps=30' }
+$fpsFilter = if ($targetFps -eq 120) { 'fps=120' } elseif ($targetFps -eq 60) { 'fps=60' } else { 'fps=30' }
 $vf = ('scale=w=' + $tw + ':h=' + $th + ':flags=lanczos,setsar=1,' + $fpsFilter + ',format=yuv420p')
 $outFile = Join-Path $OutDir ($Base + $spec.suffix)
 $partial = $outFile + '.partial.mp4'
 if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
 $gop = $targetFps * [math]::Max(1, $GopSeconds)
 $a = @('-y','-hide_banner','-v','error','-i',$videoPath,'-map','0:v:0','-map','0:a:0?','-sn','-dn','-map_metadata','-1','-vf',$vf)
-$a += @('-c:v',$spec.codecName,'-preset','p5','-rc','vbr','-b:v',($spec.br.ToString('0.###',$inv) + 'M'),'-maxrate',($spec.maxr.ToString('0.###',$inv) + 'M'),'-bufsize',($spec.bufsize.ToString('0.###',$inv) + 'M'),'-profile:v',$spec.profile,'-level',$spec.level,'-bf','2','-g',[string]$gop,'-keyint_min',[string]$gop,'-sc_threshold','0','-forced-idr','1','-spatial-aq','1')
+$a += @('-c:v',$spec.codecName,'-preset','p5','-rc','vbr','-b:v',($spec.br.ToString('0.###',$inv) + 'M'),'-maxrate',($spec.maxr.ToString('0.###',$inv) + 'M'),'-bufsize',($spec.bufsize.ToString('0.###',$inv) + 'M'))
+if ($spec.cq) { $a += @('-cq',[string]$spec.cq) }
+$a += @('-profile:v',$spec.profile,'-level',$spec.level,'-bf','2','-g',[string]$gop,'-keyint_min',[string]$gop,'-sc_threshold','0','-forced-idr','1','-spatial-aq','1')
 if ($spec.codec -eq 'h264') { $a += @('-tag:v','avc1') } else { $a += @('-tag:v','hvc1') }
 $a += @('-pix_fmt','yuv420p','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv')
 if ($hasAudio) { $a += @('-c:a','aac','-b:a',($spec.abr.ToString() + 'k'),'-ac','2','-ar','48000','-profile:a','aac_low') } else { $a += @('-an') }
