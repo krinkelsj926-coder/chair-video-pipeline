@@ -1,4 +1,4 @@
-# Chair 视频流水线
+﻿# Chair 视频流水线
 
 > 本地运行的 4K / 120fps 视频处理流水线：补帧、超分、降噪、调色、后处理、自动队列，以及封面、字幕、体检与修复等配套工具。
 
@@ -69,6 +69,14 @@ Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
 - 当前根目录脚本使用 Windows PowerShell 5.1，请勿引入 PowerShell 7 专属语法。
 - 新逻辑优先放进 `lib/` 纯函数并配套 `tests/`；改完运行 `dev-check.ps1`。
 - 不要提交 `输出/`、`tools/`、`ascii/`、`gui_settings.json` 或任何运行日志/缓存。
+
+## 发布与更新
+
+- 打发布包：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1 -Force`（会先跑 `dev-check -Ci -SkipAnalyzer`）→ `dist\Chair-<version>.zip`、`dist\Chair-<version>.manifest.json` 与 `.sha256`。发布包只含核心脚本/文档/测试/素材，不含 `tools\`、`输出\`、`gui_settings.json`。
+- 先演练：`... -File scripts\chair_update.ps1 -Package dist\Chair-<version>.zip -Target <Chair目录> -DryRun -Json`。
+- 正式更新：`... -File scripts\chair_update.ps1 -Package dist\Chair-<version>.zip -Target <Chair目录> -Json`；检测到目标目录的 runner/ve/gui 进程会拒绝，真正更新前先停止队列；更新自动备份到 `<Chair目录>\_backup\update_<时间>\`，健康检查失败自动回滚。
+- 回滚：`... -File scripts\chair_update.ps1 -Target <Chair目录> -Rollback <_backup\update_时间> -Json`。
+- CI：`.github\workflows\ci.yml` 在 windows-latest 跑 `dev-check -Ci`；无签名/托管发布通道前，发布包仅做本地 SHA-256 完整性校验，不等价于代码签名。
 
 ## 版本与变更记录
 

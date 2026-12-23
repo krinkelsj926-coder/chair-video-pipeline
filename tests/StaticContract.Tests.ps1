@@ -1,0 +1,66 @@
+﻿BeforeAll {
+    $script:repoRoot = Split-Path -Parent $PSScriptRoot
+    function Get-Source([string]$rel) { Get-Content -LiteralPath (Join-Path $script:repoRoot $rel) -Raw -Encoding UTF8 }
+    $script:ve = Get-Source 've.ps1'
+    $script:gui = Get-Source 'gui.ps1'
+    $script:auto = Get-Source 'auto_shortest_first.ps1'
+}
+Describe '关键修复静态契约（回归护栏）' {
+    It 've.ps1 起始偏移使用 1/90000 整数 ticks，而非会被 1/60 时基截断的写法' {
+        $script:ve | Should -Match 'settb=1/90000'
+        $script:ve | Should -Match '\$offTicks\s*=\s*\[long\]\[math\]::Round\(\$videoStartOffset \* 90000\.0\)'
+        $script:ve | Should -Not -Match 'setpts=PTS\+\$offStr/TB'
+    }
+    It 've.ps1 在顶层定义 Test-JpegFile 且编码前做坏帧回退校验' {
+        $tokens=$null; $errors=$null
+        $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:repoRoot 've.ps1'),[ref]$tokens,[ref]$errors)
+        $top=$ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Test-JpegFile' }
+        $top | Should -Not -BeNullOrEmpty
+        $script:ve | Should -Match '损坏/空帧'
+    }
+    It 've.ps1 超分阶段通过短 ASCII junction 规避 emoji/长路径崩溃并清理联接' {
+        $script:ve | Should -Match 'chair_sr_'
+        $script:ve | Should -Match 'ItemType Junction'
+        $script:ve | Should -Match '\[System\.IO\.Directory\]::Delete'
+    }
+    It 've.ps1 交付模式把 meta 写入 _meta 并把 output 指向 Complete；-NoDeliver 分支使用 Add-Member' {
+        $script:ve | Should -Match 'MetaDir'
+        $script:ve | Should -Match 'deliveredOutput'
+        $script:ve | Should -Not -Match '\$state\.deliveredOutput\s*=\s*\$finalOut'
+    }
+    It 'gui.ps1 日志读取使用共享读、增量追加与长度裁剪，避免假死' {
+        $script:gui | Should -Match 'function Read-LinesShared'
+        $script:gui | Should -Match 'function Add-LogBoxText'
+        $script:gui | Should -Match 'AutoLogFirst'
+        $script:gui | Should -Match '160000'
+    }
+    It 'gui.ps1 自动队列进度在无超分任务时给补帧较大权重，且 ETA 不因停顿衰减' {
+        $script:gui | Should -Match '0\.83|0\.85'
+        $script:gui | Should -Not -Match '\*\s*0\.7\b'
+    }
+    It 'auto_shortest_first.ps1 隔离区回落只留轻量状态，不搬走大量 w 中间文件' {
+        $script:auto | Should -Match 'QUARANTINE_OLD_STATE_LIGHT'
+        $script:auto | Should -Match 'DeliverDir'
+    }
+}
+
+Describe '发布/更新脚本静态契约' {
+    BeforeAll {
+        $script:release = Get-Content -LiteralPath (Join-Path $script:repoRoot 'scripts\release.ps1') -Raw -Encoding UTF8
+        $script:update = Get-Content -LiteralPath (Join-Path $script:repoRoot 'scripts\chair_update.ps1') -Raw -Encoding UTF8
+    }
+    It 'release.ps1 生成带逐文件 SHA-256 的 manifest 与侧车哈希，默认不打包 tools/输出' {
+        $script:release | Should -Match 'chair\.release\.manifest\.v1'
+        $script:release | Should -Match 'Get-FileHash'
+        $script:release | Should -Match 'manifest\.json'
+        $script:release | Should -Match "tools、ascii、输出、gui_settings\.json"
+    }
+    It 'chair_update.ps1 具备校验、空闲门控、备份、健康检查与回滚' {
+        $script:update | Should -Match 'chair\.release\.manifest\.v1'
+        $script:update | Should -Match 'function Assert-Idle'
+        $script:update | Should -Match 'function Restore-Backup'
+        $script:update | Should -Match 'health_check_failed'
+        $script:update | Should -Match 'chair\.update\.journal\.v1'
+        $script:update | Should -Match 'Expand-Archive'
+    }
+}

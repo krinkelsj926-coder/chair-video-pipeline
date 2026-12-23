@@ -35,3 +35,5 @@ _*_work/
 *.swp
 Thumbs.db
 Desktop.ini
+dist/
+_backup/

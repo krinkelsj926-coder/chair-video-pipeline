@@ -334,3 +334,12 @@
 - 修复：改用 settb=1/90000,setpts=PTS+[round(offset*90000)] 整数滴答；Test-JpegFile 与 ChairJpegCheck 定义移至顶层函数区（修复 -NoInterp 路径 stderr Test-JpegFile 未定义）。
 - 实测：真实源 sm46146101（源 video start 0.066 / audio 0 / format 12.7333）输出 video start_time=0.066016、764 帧、12.733333s、audio 0/12.736s、format 12.799349s（源 format 12.799333）；合成视频晚 0.069s 源 60→120fps：输出 video start_time=0.066016、180 帧、audio 0、format 1.566016s，与源一致；测试 stderr 为空。
 - 注意：nise（二息歩行）源 video/audio/format start_time 均为 0，输出 0 是正确的；E:/Video/Change 中 12 个 sm 源带 0.066-0.100s 偏移，旧成片如需修复可 remux 补偏移（待定）。
+
+
+第四十五节 2026-12-23 空闲时段：发布/更新/回滚工具 + 回归测试补齐 + 旧 sm* 成片起始偏移无损修补
+1. 新增 scripts/release.ps1、scripts/chair_update.ps1；发布包 manifest 逐文件 SHA-256，更新前校验+备份+空闲门控，更新后自动健康检查并支持回滚。实测见 CHANGELOG / 提交记录。
+2. 新增 Pester tests/VeHelpers.Tests.ps1、tests/StaticContract.Tests.ps1，测试数 9 → 21；新增 .github/workflows/ci.yml。
+3. 旧 sm* 成片起始偏移：11 个旧成片无损重封装（主视频加回偏移，音轨/封面不变），原文件备份在 D:/dsh/work/video/_sm_offset_backup/，meta.source.videoStartOffsetSec 已补写。
+4. 版本号 0.9.0 → 0.10.0。主队列保持 paused #31 done、#32–#37 未动。
+
+发布更新器沙盒实测结论（2026-12-23）：release.ps1 产物 56 个核心文件；chair_update.ps1 在同目录模拟 0.9.0 沙盒中 DryRun 通过、manifest 篡改拒绝、检测到目标 gui.ps1 进程 PID 3496 拒绝更新、正式更新 0.9.0→0.10.0 后健康检查通过、-Rollback 恢复 0.9.0；另构造 0.10.1 缺失 CHANGELOG 小节的坏包，更新器健康检查失败后自动回滚到 0.9.0。GUI/队列进程未参与上述测试。

@@ -25,6 +25,18 @@
 - 修复 GUI 自动队列进度显示误导：无超分任务时补帧阶段按 83% 权重计入总进度（与实际阶段匹配），有超分仍按 58%；ETA 改为只在完成块数增加时更新速率、空闲不再衰减到 0，不再出现“剩约 674 小时”与长期停留在 38% 的假进度。
 - 修复 GUI 长时间运行后自动队列日志越积越慢直至无响应：`Update-AutoLog`/`Update-LiveLog` 由尾 300 行滑窗比对改为按行号增量追加，并以 `FileShare.ReadWrite` 读取被 worker 占用的日志文件；日志框保留上限 16 万字符（超限裁剪到约 12 万），不再每 1.5 秒重复追加数百行。
 
+## [0.10.0] - 2026-12-23
+
+### Added
+- 发布工具 `scripts/release.ps1`：校验 VERSION/CHANGELOG/自检后打包核心文件为 `dist/Chair-<version>.zip`，生成 `manifest.json`（逐文件 SHA-256 + 字节数 + 提交号）及 `.manifest.json.sha256` 旁路校验；不包含 `tools/`、`输出/`、`gui_settings.json` 等本机组件与用户数据。
+- 更新/回滚工具 `scripts/chair_update.ps1`：校验 manifest 与旁路哈希、逐文件大小/SHA-256、版本 SemVer 递增；检测目标目录 Chair 进程占用（空闲门控），更新前备份并写 `journal.json`，应用后运行 `dev-check -Ci -SkipAnalyzer` 健康检查，失败自动回滚；支持 `-DryRun`、`-AllowSameVersion`、`-AllowRunning`、`-SkipHealthCheck` 及 `-Rollback <备份目录>`。
+- Pester 回归测试：`tests/VeHelpers.Tests.ps1`（从 ve.ps1 AST 提取 `Test-JpegFile` 做行为测试）与 `tests/StaticContract.Tests.ps1`（起始时间精度、JPEG 校验、emoji 路径 junction、交付 Add-Member、GUI 日志增量/裁剪、进度权重/ETA、隔离区轻量回落等关键修复静态契约）。测试数 9 → 21。
+- GitHub Actions CI 骨架 `.github/workflows/ci.yml`（windows-latest，安装 Pester/PSScriptAnalyzer 后跑 `scripts/dev-check.ps1 -Ci`）。
+- 旧 `sm*` 成片起始偏移修补：对 11 个旧成片无损重封装，主视频流加回源偏移（0.066/0.069/0.100s），音轨/字幕/封面保持原时间戳，逐流包哈希与解码帧哈希一致；同步在 `_meta/*.meta.json` 的 `source.videoStartOffsetSec` 记录偏移。
+
+### Fixed
+- 补充修复 `ve.ps1` `-NoDeliver` 分支 `$state.deliveredOutput = $finalOut` 抛属性不存在错误（改用 `Add-Member -Force`）。
+
 ## [0.9.0] - 2026-12-20
 
 首个带版本号的开发基线；之前的功能迭代（补帧/超分/编码主流水线、ASCII 终端风 GUI、自动队列、封面金标内嵌、字幕工具、查重/体检/修复/清理工具等）见 `修复与更新说明.txt`。
