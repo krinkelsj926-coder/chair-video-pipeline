@@ -343,3 +343,7 @@
 4. 版本号 0.9.0 → 0.10.0。主队列保持 paused #31 done、#32–#37 未动。
 
 发布更新器沙盒实测结论（2026-12-23）：release.ps1 产物 56 个核心文件；chair_update.ps1 在同目录模拟 0.9.0 沙盒中 DryRun 通过、manifest 篡改拒绝、检测到目标 gui.ps1 进程 PID 3496 拒绝更新、正式更新 0.9.0→0.10.0 后健康检查通过、-Rollback 恢复 0.9.0；另构造 0.10.1 缺失 CHANGELOG 小节的坏包，更新器健康检查失败后自动回滚到 0.9.0。GUI/队列进程未参与上述测试。
+
+
+第四十六节 2026-12-24 手机版适配工具 chair_mobile.ps1
+- 新建 chair_mobile.ps1，standard/lite/uhd 三档，按横竖屏与旋转元数据保比例不放大；H.264 High@L4.2/4.0 + AAC-LC 48k stereo 160k/128k；uhd HEVC Main@L5.1 hvc1+AAC192k；MP4 faststart、GOP2s、bf2、输出校验与原子改名。拒绝 HDR/10bit/非方形像素；旧 chair_compat.ps1 暂保留（老逻辑会压坏竖屏）。详 D:\dsh\work\video\Chair_手机版适配调研与方案_20261224.md。
