@@ -383,3 +383,14 @@
 
 相关测试/文档：tests/StaticContract.Tests.ps1 增 2 项契约；CHANGELOG.md/README.md 已记录；git commit 见下条提交。
 未做/限制：不识别只在某几秒出现且不在四角带的极小水印（需看拼图）；不做 OCR/目标检测，不自动去水印；源里带硬字幕（MV 自带文字/歌词）也不会自动判为水印，只给抽帧图人工判断。
+============================================================
+第四十九节 2026-12-24 手机版工具支持 HDR/10bit 源（tonemap）
+
+- 背景：夜间手机版批处理 92 个主成片中 4 个失败因旧 chair_mobile.ps1 拒绝 HDR/10bit：EXPO 16th PV（yuv420p10le bt709 SDR）、Miku HDR10+（yuv420p10le smpte2084 bt2020）、[A]ddiction（yuv420p10le smpte2084 bt2020）、鸟之诗（yuv420p10le bt709 SDR）。
+- 修改 chair_mobile.ps1：移除拒绝；$isHdr=transfer 匹配 smpte2084/arib-std-b67；$is10bit=pix_fmt 匹配 10le/10be/p010/12le/12be/16le/16be。
+  · SDR/10bit：scale=lanczos 到手机目标尺寸 -> fps -> format=yuv420p（仅降位深）。
+  · HDR：scale=lanczos 到目标尺寸 -> zscale=t=linear:npl=100 -> format=gbrpf32le -> zscale=p=bt709 -> tonemap=tonemap=hable:desat=0 -> zscale=t=bt709:m=bt709:r=tv -> format=yuv420p -> fps。先缩放后 tonemap，避免 4K60/120 源全分辨率浮点 tonemap 的 CPU 瓶颈（Miku 5s 片段从 38.2s 降到 19.7s）。
+  · JSON 增加 hdrTonemap（hable 或 null）、tenBitToEight，以及 source.colorTransfer/pixFmt。
+- 实测（_mobile_hdr_test、_mobile_hdr_test2/3，standard120 前缀）：EXPO 3s -> 1920x1080 120fps 360帧 9.65MB 26.8Mbps；Miku 4s -> 480帧 12.87MB 26.8Mbps，5s 优化后 480? 600帧约 19.7s；[A]ddiction 2s -> 240帧 22.31Mbps；鸟之诗 2s -> 240帧 20.63Mbps；均 H.264 High@L5.1 / yuv420p / AAC 48k stereo / faststart。
+- 尚未把新的 4 个 HDR/10bit 手机版全量重新生成与传输；其余 2 个失败 d_blood_120fps、f_locker_116fps 为 14400s 超时（大文件 4K AV1 120fps / 32.6min 116fps）待重试。
+- 备注：Miku 主成片源本身右上角带 OS-NEXUS-ARIA bilibili 角标，手机版原样继承；预检工具可提示四角带可疑（主成片不在 Change 队列）。

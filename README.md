@@ -27,6 +27,7 @@
 - **成片收尾**：自动生成金标封面并内嵌为 `attached_pic`、导出/内嵌软字幕（可选 ASR）、写入 `_meta\*.meta.json`、生成处理报告；成片采用暂存复制 + 大小校验 + 原子改名交付到成品库，交付失败保留工作目录成片可 `-Resume` 重试。
 - **配套工具**：`chair_dupe_scan.ps1` 查重、`chair_inspect.ps1` 体检、`chair_vfi_qc.ps1` 伪影雷达、`chair_repair.ps1` 局部修复、`chair_subtitles*.ps1` 字幕、`chair_compat.ps1` 兼容副档、`chair_cleanup.ps1` 安全清理、`chair_cover.ps1` 封面、`chair_finalize.ps1` 一步收尾等。
 - **手机版副档 `chair_mobile.ps1`**：`standard`（1080p60 H.264 High@L4.2 + AAC-LC 48k stereo 160k）、`lite`（1080p30 High@L4.0 + AAC 128k）、`uhd`（2160p60 HEVC Main@L5.1 hvc1 + AAC 192k）、`standard120`（1080p120 H.264 High@L5.1，20M target/28M max/CQ17 + AAC 160k，保留 120 帧高画质）；横竖屏按显示比例自适应、不放大、faststart、GOP 2s、输出规格强校验。示例：`powershell -File chair_mobile.ps1 -Video "E:\Video\Complete\xxx_120fps.mp4" -Tier standard -OutDir "E:\Video\Mobile"`。
+  - HDR10/HLG/10bit 主成片也可生成：先缩到目标手机分辨率，再在 linear 域 hable 色调映射到 bt709 SDR 8bit（10bit SDR 仅降位深）；输出仍校验 H.264/HEVC 规格与 faststart。
 
 ## 目录结构
 

@@ -56,7 +56,9 @@ if (-not $vs) { throw '没有可用视频流' }
 $hasAudio = (@($src.streams | Where-Object { $_.codec_type -eq 'audio' }).Count -gt 0)
 $as = @($src.streams | Where-Object { $_.codec_type -eq 'audio' }) | Select-Object -First 1
 $transfer = [string]$vs.color_transfer; $pix = [string]$vs.pix_fmt
-if ($transfer -match 'smpte2084|arib-std-b67' -or $pix -match '10le|10be|p010') { throw ('暂不支持 HDR/10bit 源生成手机版（' + $transfer + ' / ' + $pix + '）；请先提供 SDR 8bit 主成片') }
+$isHdr = ($transfer -match 'smpte2084|arib-std-b67')
+$is10bit = ($pix -match '10le|10be|p010|12le|12be|16le|16be')
+# 2026-12-24: 不再拒绝 HDR/10bit 源：PQ/HLG 先 tonemap(hable) 到 SDR bt709；10bit SDR 仅降位深到 8bit yuv420p
 $sar = [string]$vs.sample_aspect_ratio
 if ($sar -and $sar -ne '1:1' -and $sar -ne '0:1' -and $sar -ne 'N/A') {
     $sp = $sar -split ':'; if ($sp.Count -eq 2 -and [double]$sp[1] -ne 0) { $snr = [double]$sp[0] / [double]$sp[1]; if ([math]::Abs($snr - 1.0) -gt 0.02) { throw ('暂不支持非方形像素（SAR ' + $sar + '）源；请先转为 1:1') } }
@@ -86,7 +88,14 @@ $tw = [int]([math]::Round($dispW * $scale / 2.0) * 2); $th = [int]([math]::Round
 if ($tw -lt 16 -or $th -lt 16) { throw ('目标尺寸过小: ' + $tw + 'x' + $th) }
 $targetFps = [int]$spec.fps
 $fpsFilter = if ($targetFps -eq 120) { 'fps=120' } elseif ($targetFps -eq 60) { 'fps=60' } else { 'fps=30' }
-$vf = ('scale=w=' + $tw + ':h=' + $th + ':flags=lanczos,setsar=1,' + $fpsFilter + ',format=yuv420p')
+if ($isHdr) {
+    # 先在 10bit 源上缩到目标尺寸再 linear/tonemap 到 bt709 SDR（先在源分辨率 tonemap 对 4K60/120 太慢）
+    $vf = ('scale=w=' + $tw + ':h=' + $th + ':flags=lanczos,setsar=1,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,' + $fpsFilter + ',format=yuv420p')
+} elseif ($is10bit) {
+    $vf = ('scale=w=' + $tw + ':h=' + $th + ':flags=lanczos,setsar=1,' + $fpsFilter + ',format=yuv420p')
+} else {
+    $vf = ('scale=w=' + $tw + ':h=' + $th + ':flags=lanczos,setsar=1,' + $fpsFilter + ',format=yuv420p')
+}
 $outFile = Join-Path $OutDir ($Base + $spec.suffix)
 $partial = $outFile + '.partial.mp4'
 if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
@@ -129,5 +138,5 @@ if ($chk.Count -gt 0) { Remove-Item -LiteralPath $partial -Force -ErrorAction Si
 Move-Item -LiteralPath $partial -Destination $outFile -Force
 $opFinal = Invoke-Probe $outFile; $ovF = @($opFinal.streams | Where-Object { $_.codec_type -eq 'video' -and -not ($_.disposition -and [int]$_.disposition.attached_pic -eq 1) })[0]; $oaF = @($opFinal.streams | Where-Object { $_.codec_type -eq 'audio' })[0]
 $sz = (Get-Item -LiteralPath $outFile).Length
-$res = [ordered]@{ schema='chair.mobile.v1'; tier=$Tier; video=$videoPath; output=$outFile; videoSpec=[ordered]@{ codec=[string]$ovF.codec_name; profile=[string]$ovF.profile; level=[int]$ovF.level; width=[int]$ovF.width; height=[int]$ovF.height; fps=[string]$ovF.r_frame_rate; pix_fmt=[string]$ovF.pix_fmt; frames=[long]$ovF.nb_frames; duration=[math]::Round([double]$opFinal.format.duration,3); bitrateMbps=[math]::Round([double]$ovF.bit_rate/1000000.0,2); sizeMB=[math]::Round($sz/1MB,2) }; audio=if ($oaF) { [ordered]@{ codec=[string]$oaF.codec_name; sampleRate=[int]$oaF.sample_rate; channels=[int]$oaF.channels; bitrate=[string]$oaF.bit_rate } } else { $null }; faststart=[bool]$fast; gopSeconds=$GopSeconds; source=@{ width=[int]$vs.width; height=[int]$vs.height; displayWidth=$dispW; displayHeight=$dispH; fps=[string]$vs.r_frame_rate; rotation=$rot; videoDuration=[math]::Round($vdur,3) } }
+$res = [ordered]@{ schema='chair.mobile.v1'; tier=$Tier; video=$videoPath; output=$outFile; videoSpec=[ordered]@{ codec=[string]$ovF.codec_name; profile=[string]$ovF.profile; level=[int]$ovF.level; width=[int]$ovF.width; height=[int]$ovF.height; fps=[string]$ovF.r_frame_rate; pix_fmt=[string]$ovF.pix_fmt; frames=[long]$ovF.nb_frames; duration=[math]::Round([double]$opFinal.format.duration,3); bitrateMbps=[math]::Round([double]$ovF.bit_rate/1000000.0,2); sizeMB=[math]::Round($sz/1MB,2) }; audio=if ($oaF) { [ordered]@{ codec=[string]$oaF.codec_name; sampleRate=[int]$oaF.sample_rate; channels=[int]$oaF.channels; bitrate=[string]$oaF.bit_rate } } else { $null }; faststart=[bool]$fast; gopSeconds=$GopSeconds; hdrTonemap=$(if ($isHdr) { 'hable' } else { $null }); tenBitToEight=[bool]$is10bit; source=@{ width=[int]$vs.width; height=[int]$vs.height; displayWidth=$dispW; displayHeight=$dispH; fps=[string]$vs.r_frame_rate; rotation=$rot; videoDuration=[math]::Round($vdur,3); colorTransfer=$transfer; pixFmt=$pix } }
 if ($Json) { $res | ConvertTo-Json -Depth 6 } else { 'MOBILE ' + $Tier + ' ' + $res.videoSpec.width + 'x' + $res.videoSpec.height + ' ' + $res.videoSpec.fps + ' ' + $res.videoSpec.codec + ' ' + $res.videoSpec.profile + '@L' + ([math]::Round([int]$res.videoSpec.level/30.0,1)) + ' ' + $res.videoSpec.bitrateMbps + 'Mbps ' + $res.videoSpec.sizeMB + 'MB => ' + $outFile }

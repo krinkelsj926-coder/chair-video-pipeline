@@ -91,3 +91,14 @@ Describe '开工前水印预检静态契约' {
         $script:auto | Should -Match '预检失败\(不阻塞任务\)'
     }
 }
+
+Describe '手机版工具 HDR/10bit 支持静态契约' {
+    It 'chair_mobile.ps1 不再拒绝 HDR/10bit 且按先缩放后 tonemap 顺序转换' {
+        $m = Get-Source 'chair_mobile.ps1'
+        $m | Should -Not -Match '暂不支持 HDR/10bit'
+        $m | Should -Match 'isHdr\s*='
+        $m | Should -Match 'tonemap=tonemap=hable:desat=0'
+        $m | Should -Match 'format=gbrpf32le'
+        $m | Should -Match 'hdrTonemap='
+    }
+}
