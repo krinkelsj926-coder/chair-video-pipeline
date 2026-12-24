@@ -347,3 +347,9 @@
 
 第四十六节 2026-12-24 手机版适配工具 chair_mobile.ps1
 - 新建 chair_mobile.ps1，standard/lite/uhd 三档，按横竖屏与旋转元数据保比例不放大；H.264 High@L4.2/4.0 + AAC-LC 48k stereo 160k/128k；uhd HEVC Main@L5.1 hvc1+AAC192k；MP4 faststart、GOP2s、bf2、输出校验与原子改名。拒绝 HDR/10bit/非方形像素；旧 chair_compat.ps1 暂保留（老逻辑会压坏竖屏）。详 D:\dsh\work\video\Chair_手机版适配调研与方案_20261224.md。
+
+
+第四十七节 2026-12-24 23:40 队列断点恢复保护（系统异常重启后）
+- 现象：12-24 19:45 Windows 异常重启（Event 41），#35 Mechanized Memories 在补帧 66/66 块拼接阶段中断，runner/GUI 消失，auto_state.activeBases 未包含 #35；旧逻辑仅当 base 在 activeBases 时才 RESUME，否则把整个任务目录（含 66 个已完成补帧块）当旧状态隔离删除。#34 BLACK★ROCK SHOOTER 早前也因同一误隔离从 11 块已存断点重跑后于块 12 连续 5 次黑帧（nvlddmkm 153）失败。
+- 修复 auto_shortest_first.ps1：存在未完成 .state.json 时，若 source 路径相同、srcSize 相同、w 目录存在且 paramsKey 首尾与当前 Profile 参数一致，则自动 $resume=$true 并记录 RESUME_INCOMPLETE，不隔离；启动 worker 前把 base 写入 activeBases 并 Save-State，成功/失败后从 activeBases 移除。更新 tests/StaticContract.Tests.ps1 静态契约测试（共 22 项）。
+- 验证：隔离根 PlanOnly 输出 RESUME_INCOMPLETE / PLAN [resume]，quarantine 不生成、w 保留；真实主队列重启 runner PID 6844 于 22:39:21 记录 RESUME_INCOMPLETE #35 stage=interpolate，worker 跳过 66/66 已完成块并进入拼接/超分；GUI PID 8516 重新打开。

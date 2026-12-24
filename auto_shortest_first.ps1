@@ -155,6 +155,24 @@ foreach ($v in $videos) {
         $exStage = [string]$existing.stage
         if ($activeBases -contains $base) { $resume = $true; Log ('RESUME_ACTIVE ' + $rel + ' stage=' + $exStage) }
         else {
+            # 2026-12-24: 防止恢复暂停/重启后 activeBases 缺失把当前有效断点当旧状态隔离（#34 曾被误归档重跑）
+            $autoResume = $false
+            try {
+                $srcSame = $false
+                if ($existing.source) { $srcSame = [string]::Equals([string]$existing.source, $full, [System.StringComparison]::OrdinalIgnoreCase) }
+                $sizeSame = $true; if ($null -ne $existing.srcSize) { try { $sizeSame = ([long]$existing.srcSize -eq (Get-Item -LiteralPath $full).Length) } catch { $sizeSame = $false } }
+                $pk = [string]$existing.paramsKey
+                $expectedTail = '|' + $Denoise + '|' + $Color + '|' + $Vhs + '|' + $Crt + '|' + $EncMode + '|' + $TemporalDenoise + '|' + $Cas + '|' + $Dither + '|limit'
+                $pkOk = [string]::IsNullOrEmpty($pk) -or ($pk.StartsWith([string]$TargetFps + '|') -and $pk.EndsWith($expectedTail))
+                $hasW = Test-Path -LiteralPath (Join-Path $dir 'w')
+                if ($srcSame -and $sizeSame -and $hasW -and $pkOk) { $autoResume = $true }
+            } catch { $autoResume = $false }
+            if ($autoResume) {
+                $resume = $true
+                if ($activeBases -notcontains $base) { $activeBases += $base }
+                Log ('RESUME_INCOMPLETE ' + $rel + ' stage=' + $exStage + ' (same source/size/params)')
+            }
+            if (-not $autoResume) {
             $qdir = Join-Path $StatusDir 'quarantine'; New-Item -ItemType Directory -Path $qdir -Force | Out-Null
             $dest = Join-Path $qdir ($base + '__' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
             # 2026-12-20 瘦身：隔离旧状态时只保留轻量记录（状态/报告/元数据/字幕/封面），删掉巨量 w 分块缓存与半成品，避免 quarantine 再堆积几十 GB
@@ -170,6 +188,7 @@ foreach ($v in $videos) {
                 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Stop
                 Log ('QUARANTINE_OLD_STATE_LIGHT ' + $rel + ' stage=' + $exStage + ' archived=' + $copied)
             } catch { Log ('QUARANTINE_FAIL ' + $rel + ' : ' + $_.Exception.Message) }
+            }
         }
     }
     if ($PlanOnly) {
@@ -200,6 +219,8 @@ foreach ($v in $videos) {
     }
     if ($isFourK -and $SuperRes -ne 'none') { $vSr = 'none' }
     Log ('PLAN_SR ' + $rel + ' width=' + $vw + ' height=' + $vh + ' superres=' + $vSr)
+    if ($activeBases -notcontains $base) { $activeBases += $base }
+    Save-State
     $childArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$VE,'-Source',$full,'-OutRoot',$OutRoot,'-TargetFps',$TargetFps,'-Scale',$Scale,'-SuperRes',$vSr,'-Denoise',$Denoise,'-Color',$Color,'-Vhs',$Vhs,'-Crt',$Crt,'-EncMode',$EncMode,'-TemporalDenoise',$TemporalDenoise,'-Cas',$Cas,'-Dither',$Dither,'-NoPopup')
     if ($DeliverDir) { $childArgs += @('-DeliverDir',$DeliverDir,'-MetaDir',$MetaDir) } else { $childArgs += '-NoDeliver' }
     if ($resume) { $childArgs += '-Resume' }
@@ -218,11 +239,13 @@ foreach ($v in $videos) {
     if ($code -eq 0 -and $stageAfter -eq 'done' -and $outOk) {
         $sec = [int]$sw.Elapsed.TotalSeconds
         $doneList += [pscustomobject]@{ rel=$rel; base=$base; at=(Now); sec=$sec; output=$outMp4 }
+        $activeBases = @($activeBases | Where-Object { [string]$_ -ne [string]$base })
         $doneSet[$rel] = $true; Save-State
         Log ('DONE ' + $idx + '/' + $total + ' ' + $sec + 's ' + $rel + ' -> ' + $outMp4 + ' | meta=' + $outMeta)
     } else {
         $note = 'exit=' + $code + ' stage=' + $stageAfter + ' out=' + $outOk
         $failList += [pscustomobject]@{ rel=$rel; base=$base; at=(Now); code=$code; stage=$stageAfter; note=$note; sec=[int]$sw.Elapsed.TotalSeconds }
+        $activeBases = @($activeBases | Where-Object { [string]$_ -ne [string]$base })
         $failSet[$rel] = $true; Save-State
         Log ('FAIL ' + $idx + '/' + $total + ' ' + $note + ' ' + $rel)
         try { $tl = @(Get-Content -LiteralPath $logFile -Tail 6 -ErrorAction SilentlyContinue) -join ' || '; Log ('FAIL_TAIL ' + $tl) } catch { }

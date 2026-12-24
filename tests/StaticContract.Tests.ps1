@@ -63,4 +63,11 @@ Describe '发布/更新脚本静态契约' {
         $script:update | Should -Match 'chair\.update\.journal\.v1'
         $script:update | Should -Match 'Expand-Archive'
     }
+    It 'auto_shortest_first.ps1 对同源同参数断点自动续跑并维护 activeBases' {
+        $script:auto | Should -Match 'RESUME_INCOMPLETE'
+        $script:auto | Should -Match '\$autoResume\s*=\s*\$true'
+        $script:auto | Should -Match 'srcSame -and \$sizeSame -and \$hasW -and \$pkOk'
+        $script:auto | Should -Match 'if \(\$activeBases -notcontains \$base\) \{ \$activeBases \+= \$base \}'
+        $script:auto | Should -Match 'Where-Object \{ \[string\]\$_ -ne \[string\]\$base \}'
+    }
 }
