@@ -56,3 +56,9 @@ ascii.ps1 -Source "视频.mp4" -Output "输出\字符画.mp4" -Cols 120 -Res 960
 - 已把整个便携文件夹复制到含中文和空格的路径 D:\dsh\work\_move_test\Chair 便携 测试 下，验证 ve.ps1 完整流水线（240 帧 @120fps）、ascii.ps1、GUI 自动跑完（输出成片与日志正常）。
 - 未实测长片（几分钟~几十分钟）的耗时与内存占用；长片首次运行建议先拿短片段试参数。
 - 本轮 GUI 的视觉渲染检验受当前 Windows 会话 WPF 白屏影响（连最小 WPF 测试窗口也白屏），界面交互逻辑已通过 UI 自动化树与日志/输出文件验证。
+
+
+【开工前水印抽帧预检】
+队列自动：每个新任务开始处理前会自动抽 12+ 个时刻的帧生成拼图，auto.log 里看 [overlay] 或 OVERLAY_SUSPECT 行；这只是疑似提示，不会自动去水印或跳任务，需要打开输出\_auto_shortest\overlay\<安全片名>\overlay_check.jpg 人工确认。
+单独使用：powershell -NoProfile -ExecutionPolicy Bypass -File "F:\Chao Fen\Chair\chair_overlay_precheck.ps1" -Video "E:\Video\Change\某视频.mp4" -OutDir "D:\某目录" -Json
+关闭预检：运行 auto_shortest_first.ps1 时加 -NoOverlayCheck。

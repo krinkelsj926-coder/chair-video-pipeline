@@ -21,12 +21,14 @@
     [switch]$PlanOnly,
     [switch]$RetryFailed,
     [switch]$NoWait,
-    [int]$MinFreeGB = 40
+    [int]$MinFreeGB = 40,
+    [switch]$NoOverlayCheck
 )
 $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(936) } catch { }
 $ChairDir = $PSScriptRoot
 $VE = Join-Path $ChairDir 've.ps1'
+$OverlayScript = Join-Path $ChairDir 'chair_overlay_precheck.ps1'
 if (-not (Test-Path -LiteralPath $VE)) { Write-Host 've.ps1 not found'; exit 9 }
 if (-not $OutRoot) { $OutRoot = Join-Path $ChairDir '输出' }
 if (-not (Test-Path -LiteralPath $OutRoot)) { New-Item -ItemType Directory -Path $OutRoot -Force | Out-Null }
@@ -219,6 +221,23 @@ foreach ($v in $videos) {
     }
     if ($isFourK -and $SuperRes -ne 'none') { $vSr = 'none' }
     Log ('PLAN_SR ' + $rel + ' width=' + $vw + ' height=' + $vh + ' superres=' + $vSr)
+    # 2026-12-24 开工前水印/叠加物抽帧预检：同步运行但只提示、不自动擦除/跳过/失败任务；-NoOverlayCheck 可关
+    if (-not $NoOverlayCheck -and (Test-Path -LiteralPath $OverlayScript)) {
+        try {
+            $odir = Join-Path $StatusDir 'overlay'
+            if (-not (Test-Path -LiteralPath $odir)) { New-Item -ItemType Directory -Path $odir -Force | Out-Null }
+            $oldEnc = [Console]::OutputEncoding
+            try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+            $opOut = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $OverlayScript -Video $full -OutDir $odir -Samples 12 -Json 2>$null | Out-String
+            try { [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(936) } catch { }
+            $oj = $null; try { $oj = $opOut | ConvertFrom-Json } catch { }
+            if ($oj -and [string]$oj.schema -eq 'chair.overlay_precheck.v1') {
+                $candTxt = @($oj.candidates | ForEach-Object { [string]$_.window + ':' + [string]$_.zone + '(' + [string]$_.persistent_pixels + 'px/' + [string]$_.ratio + ')' }) -join ', '
+                Log ('[overlay] ' + $rel + ' suspect=' + [string]$oj.suspect + ' ' + $candTxt + ' sheet=' + [string]$oj.sheet)
+                if ($oj.suspect) { Log ('OVERLAY_SUSPECT ' + $rel + ' candidates=' + $candTxt + ' sheet=' + [string]$oj.sheet + ' (仅提示，需看抽帧图人工确认)') }
+            } else { Log ('[overlay] 预检未返回有效结果，不阻塞任务: ' + $rel) }
+        } catch { Log ('[overlay] 预检失败(不阻塞任务): ' + $_.Exception.Message) }
+    }
     if ($activeBases -notcontains $base) { $activeBases += $base }
     Save-State
     $childArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$VE,'-Source',$full,'-OutRoot',$OutRoot,'-TargetFps',$TargetFps,'-Scale',$Scale,'-SuperRes',$vSr,'-Denoise',$Denoise,'-Color',$Color,'-Vhs',$Vhs,'-Crt',$Crt,'-EncMode',$EncMode,'-TemporalDenoise',$TemporalDenoise,'-Cas',$Cas,'-Dither',$Dither,'-NoPopup')

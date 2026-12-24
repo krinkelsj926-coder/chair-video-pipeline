@@ -71,3 +71,23 @@ Describe '发布/更新脚本静态契约' {
         $script:auto | Should -Match 'Where-Object \{ \[string\]\$_ -ne \[string\]\$base \}'
     }
 }
+
+Describe '开工前水印预检静态契约' {
+    It 'chair_overlay_precheck 包装与 Python 脚本存在且使用持久性四角带提示' {
+        $ps1 = Get-Source 'chair_overlay_precheck.ps1'
+        $py = Get-Source 'chair_overlay_precheck.py'
+        $ps1 | Should -Match 'chair\.overlay_precheck\.v1'
+        $ps1 | Should -Match 'chair_overlay_precheck\.py'
+        $py | Should -Match 'chair\.overlay_precheck\.v1'
+        $py | Should -Match 'score_persistence'
+        $py | Should -Match 'top_left'
+        $py | Should -Match 'overlay_check\.jpg'
+        $py | Should -Match '不自动擦除、不自动跳过'
+    }
+    It 'auto_shortest_first.ps1 开工前运行预检、只提示不阻塞任务且可关闭' {
+        $script:auto | Should -Match 'chair_overlay_precheck\.ps1'
+        $script:auto | Should -Match 'OVERLAY_SUSPECT'
+        $script:auto | Should -Match 'NoOverlayCheck'
+        $script:auto | Should -Match '预检失败\(不阻塞任务\)'
+    }
+}

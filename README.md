@@ -19,6 +19,7 @@
 完整操作见 [`使用说明.txt`](使用说明.txt)。
 
 ## 主要能力
+- **开工前水印预检**：`chair_overlay_precheck.ps1 -Video <成片/源>` 抽帧生成 `overlay_check.jpg` 并提示四角带固定水印/台标可疑区（仅提示，需人工确认，不自动擦除）；队列脚本每个任务开工前自动跑一次，日志看 `[overlay]`/`OVERLAY_SUSPECT`，`-NoOverlayCheck` 可关闭。
 
 - **主流水线 `ve.ps1`**：拆帧 → RIFE 分块补帧 → Real-ESRGAN 超分 → 可选降噪/调色 → NVENC 编码 → 严格帧数校验；失败保留断点，自动重试 GPU 异常。
 - **GUI `gui.ps1`**：ASCII 终端风 WPF 界面，单实例锁；拖拽、参数下拉、处理队列、自动队列监控；「工具箱」提供清理、查重、体检、VFI 伪影雷达、字幕质检/对齐、兼容副档、观感预览。
