@@ -143,7 +143,7 @@ $tooltips = @{
     BtnColor = '调色风格：轻微校正（对比/饱和/高光微暖）/ 胶片 S 曲线 / 冷暖分离'
     CkVhs = 'VHS 磁带风格：噪点、抖动、色散（强烈风格化）'
     CkCrt = 'CRT 显像管风格：扫描线、弯曲、暗角（强烈风格化）'
-CkLowImpact = '低占用模式：降低进程优先级，并在每个补帧块之间暂停 2.5 秒给 GPU 留空档（会明显变慢，适合边看视频边挂机）'
+CkLowImpact = '低占用模式：降低进程优先级，并在每个补帧块之间暂停 2.5 秒给 GPU 留空档；检测到前台全屏/媒体播放器时在块间自动等待，切走后继续（会明显变慢，适合边看视频边挂机）'
     CkAscii = 'ASCII 字符画：只输出字符画，忽略补帧/超分/滤镜/编码设置'
     BtnAsciiCols = '字符画列数：320 / 480 / 160 / 240 列'
     BtnAsciiFps = '字符画帧率：30 / 15 / 60 fps'
@@ -792,12 +792,13 @@ function Update-QueueList {
     if (-not $script:Job -and -not $script:InPostMode) { $aq = Get-AutoQueueInfo }
     if ($aq) {
         $tb = New-Object System.Windows.Controls.TextBlock
-        $tb.Text = ('> [AUTO] {0}/{1}  {2}  ·  自动队列处理中' -f $aq.Index, $aq.Total, $aq.CurrentRel)
+        $showCur = if ($aq.CurrentRel) { $aq.CurrentRel } else { '（切换下一个任务中）' }
+        $tb.Text = ('> [AUTO] 当前：{0}  ·  自动队列处理中' -f $showCur)
         $tb.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#FF5CFF8F')
         $tb.FontSize = 12; $tb.TextTrimming = 'CharacterEllipsis'; $tb.ToolTip = [string]$aq.CurrentBase
         [void]$ctl.QueuePanel.Children.Add($tb)
         $tb2 = New-Object System.Windows.Controls.TextBlock
-        $tb2.Text = ('  累计完成 {0} · 失败 {1} · 状态 {2}  （队列独立运行，关闭窗口不影响）' -f $aq.Done, $aq.Failed, $aq.State)
+        $tb2.Text = ('  待跑 {0} 个 · 已处理 {1} · 失败 {2} · 状态 {3}  （队列独立运行，关闭窗口不影响）' -f $aq.Pending, $aq.Done, $aq.Failed, $aq.State)
         $tb2.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString('#FF6FA67D')
         $tb2.FontSize = 11; $tb2.TextTrimming = 'CharacterEllipsis'
         [void]$ctl.QueuePanel.Children.Add($tb2)
@@ -1420,7 +1421,7 @@ function Get-AutoQueueInfo {
     $base = [string]$st.currentBase
     $stateFile = if ($base) { Join-Path (Join-Path $OutRoot $base) '.state.json' } else { '' }
     $logFile = [string]$st.currentLog
-    return @{ State=$state; Index=[int]$st.currentIndex; Total=[int]$st.total; CurrentBase=$base; CurrentRel=[string]$st.currentRel; StateFile=$stateFile; LogFile=$logFile; Done=[int]$st.doneCount; Failed=[int]$st.failedCount }
+    return @{ State=$state; Index=[int]$st.currentIndex; Total=[int]$st.total; CurrentBase=$base; CurrentRel=[string]$st.currentRel; StateFile=$stateFile; LogFile=$logFile; Done=[int]$st.doneCount; Failed=[int]$st.failedCount; Pending=[int]$st.pendingCount }
 }
 function Update-Progress {
     param([string]$StateFileOverride = '', [string]$Prefix = '')
@@ -1583,9 +1584,9 @@ function Update-AutoQueueUi {
     $script:AutoWasActive = $true
     if ($script:AutoLogKey -ne $aq.LogFile) {
         $script:AutoLogKey = $aq.LogFile; $script:AutoLogCache = @(); $script:AutoLogCount = -1; $script:AutoLogFirst = ''
-        Log ("[自动队列] {0}/{1}  {2}" -f $aq.Index, $aq.Total, $aq.CurrentRel)
+        Log ("[自动队列] 当前：{0}" -f $aq.CurrentRel)
     }
-    Update-Progress -StateFileOverride $aq.StateFile -Prefix ("[自动队列 {0}/{1}] " -f $aq.Index, $aq.Total)
+    Update-Progress -StateFileOverride $aq.StateFile -Prefix "[自动队列] "
     Update-AutoLog $aq.LogFile
     Update-QueueList
 }

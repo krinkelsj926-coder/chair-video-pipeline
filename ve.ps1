@@ -48,7 +48,8 @@ param(
     [string]$AsrModel = 'large-v3-turbo',
     [switch]$NoPopup,
     [switch]$LowImpact,
-    [int]$LowImpactDelayMs = 2500
+    [int]$LowImpactDelayMs = 2500,
+    [switch]$NoAutoYield
 )
 
 $ErrorActionPreference = 'Continue'
@@ -125,7 +126,55 @@ function Fmt-Sec([double]$s) {
     return ('{0:N0} 小时 {1:N0} 分' -f [math]::Floor($s/3600), [math]::Floor(($s % 3600)/60))
 }
 function Say($m) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $m) }
-if ($script:LowImpactActive) { Say ("  [lowimpact] 低占用模式：进程优先级 BelowNormal，补帧块间让出 {0} ms" -f $LowImpactDelayMs) }
+if ($script:LowImpactActive) { Say ("  [lowimpact] 低占用模式：进程优先级 BelowNormal，补帧块间让出 {0} ms，自动让路={1}" -f $LowImpactDelayMs, (-not $NoAutoYield)) }
+$script:AutoYieldWasBusy = $false
+if ($script:LowImpactActive -and -not $NoAutoYield) {
+    try {
+        Add-Type @"
+using System; using System.Runtime.InteropServices; using System.Diagnostics;
+public class ChairViewerGuard {
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO mi);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+    static readonly string[] Players = new string[] { "mpv", "mpvnet", "vlc", "PotPlayerMini", "PotPlayerMini64", "PotPlayer", "mpc-hc", "mpc-hc64", "mpc-be", "mpc-be64", "wmplayer", "QQPlayer", "bilibili", "KMPlayer", "GOM", "mpv64" };
+    public static string BusyReason() {
+        try {
+            // 仅在前台判断媒体播放器（后台开着的播放器不阻塞队列）
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return null;
+            uint pid; GetWindowThreadProcessId(fg, out pid);
+            if (pid == (uint)Process.GetCurrentProcess().Id) return null;
+            Process fp = Process.GetProcessById((int)pid); string name = fp.ProcessName;
+            if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase) || name.Equals("ShellExperienceHost", StringComparison.OrdinalIgnoreCase) || name.Equals("LockApp", StringComparison.OrdinalIgnoreCase) || name.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) || name.Equals("TextInputHost", StringComparison.OrdinalIgnoreCase)) return null;
+            RECT wr; if (!GetWindowRect(fg, out wr)) return null;
+            IntPtr mon = MonitorFromWindow(fg, 2); MONITORINFO mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(typeof(MONITORINFO));
+            int ml = 0, mt = 0, mr = 0, mb = 0;
+            if (GetMonitorInfo(mon, ref mi)) { ml = mi.rcMonitor.Left; mt = mi.rcMonitor.Top; mr = mi.rcMonitor.Right; mb = mi.rcMonitor.Bottom; }
+            if (wr.Left <= ml + 2 && wr.Top <= mt + 2 && wr.Right >= mr - 2 && wr.Bottom >= mb - 2) return "fullscreen " + name;
+            foreach (string pn in Players) { if (name.Equals(pn, StringComparison.OrdinalIgnoreCase)) return "media player " + name; }
+        } catch { }
+        return null;
+    }
+}
+"@
+    } catch { }
+}
+function Wait-ChairViewerYield {
+    if (-not $script:LowImpactActive -or $NoAutoYield) { return }
+    try { $yr = [ChairViewerGuard]::BusyReason() } catch { $yr = $null }
+    if ($yr -and -not $script:AutoYieldWasBusy) { $script:AutoYieldWasBusy = $true; Say ("  [yield] 检测到 " + $yr + "，补帧暂停等待空闲（切走/最小化播放器后自动继续）") }
+    while ($yr) {
+        Start-Sleep -Seconds 3
+        try { $yr = [ChairViewerGuard]::BusyReason() } catch { $yr = $null }
+    }
+    if ($script:AutoYieldWasBusy) { $script:AutoYieldWasBusy = $false; Say "  [yield] 播放器/全屏已退出，继续补帧" }
+}
 
 # Start-Process 用空格拼接参数数组，路径里带空格/中文时必须自己补引号
 function Quote-Arg([string]$s) {
@@ -818,7 +867,10 @@ foreach ($file in $inputs) {
             Remove-Item -LiteralPath $inDir -Recurse -Force -ErrorAction SilentlyContinue
             $state.lastUpdate = (Now)
             Save-State $statePath $state
-            if ($script:LowImpactActive -and $LowImpactDelayMs -gt 0) { Start-Sleep -Milliseconds $LowImpactDelayMs }
+            if ($script:LowImpactActive) {
+                if ($LowImpactDelayMs -gt 0) { Start-Sleep -Milliseconds $LowImpactDelayMs }
+                Wait-ChairViewerYield
+            }
         }
 
         $interpRound++

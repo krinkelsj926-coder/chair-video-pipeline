@@ -1,4 +1,4 @@
-﻿﻿# 更新日志
+﻿﻿﻿# 更新日志
 
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
@@ -56,3 +56,6 @@
 
 ### Changed
 - 无运行流程变更；本版本只增加工程外壳与版本标识，不影响队列与成片格式。
+
+### Changed
+- 低占用模式（2026-12-26 续）：`ve.ps1` 在 `-LowImpact` 下自动让路——前台为全屏窗口或已知媒体播放器（mpv/mpv.net/VLC/PotPlayer/MPC 等）时在每个补帧块完成后暂停等待，切走/最小化后自动继续（`-NoAutoYield` 可关；普通浏览器前台不会误判）；`auto_shortest_first.ps1` 启动时若无活跃 worker 立即跳过 20 秒等待并清理陈旧 `activeBases`，状态 JSON 增 `pendingCount`；GUI 自动队列只显示当前任务、待跑数量与已处理/失败数，不再显示误导性的扫描位置 x/total；新增静态契约测试。

@@ -102,3 +102,27 @@ Describe '手机版工具 HDR/10bit 支持静态契约' {
         $m | Should -Match 'hdrTonemap='
     }
 }
+
+Describe '低占用模式与自动让路静态契约' {
+    It 've.ps1 支持 LowImpact 优先级/块间让出与前台媒体/全屏自动让路' {
+        $script:ve | Should -Match '\[switch\]\$LowImpact'
+        $script:ve | Should -Match 'PriorityClass = \[System.Diagnostics.ProcessPriorityClass\]::BelowNormal'
+        $script:ve | Should -Match 'Start-Sleep -Milliseconds \$LowImpactDelayMs'
+        $script:ve | Should -Match 'ChairViewerGuard'
+        $script:ve | Should -Match 'Wait-ChairViewerYield'
+        $script:ve | Should -Match '\[yield\]'
+    }
+    It 'auto_shortest_first.ps1 传递 LowImpact 参数、无活跃 worker 时不等 20 秒并清理陈旧 activeBases' {
+        $script:auto | Should -Match '\[switch\]\$LowImpact'
+        $script:auto | Should -Match "'-LowImpact'"
+        $script:auto | Should -Match 'WAIT skipped: no active Chair worker'
+        $script:auto | Should -Match 'PRUNE stale activeBases'
+        $script:auto | Should -Match 'pendingCount='
+    }
+    It 'GUI 提供低占用复选框且自动队列显示待跑数而非扫描位置 x/total' {
+        $script:gui | Should -Match 'x:Name="CkLowImpact"'
+        $script:gui | Should -Match "'-LowImpact','-LowImpactDelayMs','2500'"
+        $script:gui | Should -Match '待跑 \{0\} 个'
+        $script:gui | Should -Not -Match "\[自动队列 \{0\}/\{1\}\]"
+    }
+}

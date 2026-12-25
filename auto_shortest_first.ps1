@@ -122,12 +122,19 @@ Log ('PROFILE ' + $Profile + ' denoise=' + $Denoise + ' color=' + $Color + ' tdn
 # ---- wait for currently running Chair worker (do not touch user GUI) ----
 $waiting = $true
 if (-not $PlanOnly -and -not $NoWait) {
-    Log ('WAIT for current Chair worker; active=' + ($activeBases -join ','))
-    $quiet = 0; $ticks = 0
+    $quiet = 0; $ticks = 0; $first = $true
     while ($true) {
-        $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and ($_.CommandLine -match 'Chao Fen\\Chair\\(ve|pipe_enc)\.ps1' -or $_.CommandLine -match 'Chao Fen\\Chair\\tools\\(ffmpeg|rife|realesrgan)') })
+        $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and ($_.CommandLine -match 'Chao Fen\Chair\(ve|pipe_enc)\.ps1' -or $_.CommandLine -match 'Chao Fen\Chair\tools\(ffmpeg|rife|realesrgan)') })
         if ($procs.Count -eq 0) { $quiet++ } else { $quiet = 0 }
         if ($procs.Count -gt 0) { $names = @($procs | ForEach-Object { $_.Name + ':' + $_.ProcessId }) -join ',' } else { $names = '' }
+        if ($first) {
+            $first = $false
+            if ($procs.Count -eq 0) {
+                Log 'WAIT skipped: no active Chair worker'
+                if ($activeBases.Count -gt 0) { $activeBases = @(); Save-State; Log 'PRUNE stale activeBases (no active worker)' }
+                break
+            } else { Log ('WAIT for current Chair worker; workers=' + $names) }
+        }
         if ($ticks % 6 -eq 0) { Log ('WAITING quiet=' + $quiet + ' workers=' + $names); Write-Status 'waiting' @{ waitingForChair=$true; workers=$names; quietPolls=$quiet } }
         if ($quiet -ge 2) { break }
         Start-Sleep -Seconds 20; $ticks++
@@ -209,7 +216,8 @@ foreach ($v in $videos) {
     $safe = ($base -replace '[^\w\-\.]', '_'); if ($safe.Length -gt 48) { $safe = $safe.Substring(0,48) }
     $logFile = Join-Path $LogDir (('{0:0000}' -f $idx) + '_' + $safe + '.log')
     $curIdx = $idx; $curRel = $rel; $curLog = $logFile
-    Write-Status 'running' @{ currentIndex=$idx; currentRel=$rel; currentBase=$base; currentLog=$logFile; waitingForChair=$false }
+    $pendingLeft = @($videos | Where-Object { $rr=[string]$_.rel; (-not $doneSet.ContainsKey($rr)) -and (-not $skipSet.ContainsKey($rr)) -and (-not ($failSet.ContainsKey($rr) -and -not $RetryFailed)) }).Count
+    Write-Status 'running' @{ currentIndex=$idx; currentRel=$rel; currentBase=$base; currentLog=$logFile; waitingForChair=$false; pendingCount=$pendingLeft }
     Log ('START ' + $idx + '/' + $total + ' ' + ('{0:N2}' -f [double]$v.dur) + 's ' + $v.res + ' ' + $v.fps + 'fps ' + $rel)
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     # 4K 级源（宽/高任一 >= 3840，或短边 >= 2160 的 4K DCI/方形）目标就是原生 4K 120fps：不再 2x 超分放大成 8K；1080p 源照旧 2x 超分出 4K
@@ -272,7 +280,8 @@ foreach ($v in $videos) {
         Log ('FAIL ' + $idx + '/' + $total + ' ' + $note + ' ' + $rel)
         try { $tl = @(Get-Content -LiteralPath $logFile -Tail 6 -ErrorAction SilentlyContinue) -join ' || '; Log ('FAIL_TAIL ' + $tl) } catch { }
     }
-    Write-Status 'running' @{ currentIndex=$idx; currentRel=''; currentBase=''; currentLog=''; lastFinishedAt=(Now) }
+    $pendingAfter = @($videos | Where-Object { $rr=[string]$_.rel; (-not $doneSet.ContainsKey($rr)) -and (-not $skipSet.ContainsKey($rr)) -and (-not ($failSet.ContainsKey($rr) -and -not $RetryFailed)) }).Count
+    Write-Status 'running' @{ currentIndex=$idx; currentRel=''; currentBase=''; currentLog=''; lastFinishedAt=(Now); pendingCount=$pendingAfter }
     Start-Sleep -Seconds 2
 }
 } finally {
