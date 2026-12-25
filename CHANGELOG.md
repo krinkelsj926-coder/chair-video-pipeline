@@ -1,4 +1,4 @@
-﻿# 更新日志
+﻿﻿# 更新日志
 
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
@@ -6,6 +6,7 @@
 ## [Unreleased]
 
 ### Added
+- 新增“低占用模式”（`-LowImpact [-LowImpactDelayMs 2500]`）：worker 及子进程使用 BelowNormal 优先级，每个 RIFE 补帧块完成后让出 2.5 秒（可调）降低 GPU 占空比，适合边看视频边挂机；GUI 参数区新增“低占用”复选框，自动队列/手动处理均生效。实测沙盒 320x180 30→60：日志 `[lowimpact]`、块完成后约 2 s 间隔、72 帧校验通过；真实队列 07:36 以 `-LowImpact -LowImpactDelayMs 2500` 从 `c000–c031` 续跑《挣扎的内心》，worker 优先级确认 BelowNormal，Pester 25 passed。注意：只能降低优先级与平均 GPU 占空比，无法硬性限制 RIFE 瞬时 GPU 占用。
 - `chair_mobile.ps1` 支持 HDR/10bit 主成片：PQ/HLG 先缩放到目标手机分辨率后在 linear 域 tonemap(hable, desat=0) 到 bt709 SDR 8bit；10bit SDR（如 bt709 yuv420p10le）仅降位深到 yuv420p；输出 JSON 增 `hdrTonemap`/`tenBitToEight` 与源 `colorTransfer/pixFmt`。实测 EXPO 16th PV、Miku HDR10+、[A]ddiction、鸟之诗 4 个此前失败的源 2–5 秒前缀均可生成 standard120（1920x1080 120fps H.264 High@L5.1）；Miku 5 秒片段 19.7s（先缩放后 tonemap 比先 tonemap 快约 2×）。
 - 新增 `chair_overlay_precheck.ps1` + `chair_overlay_precheck.py` 开工前水印/台标抽帧预检：抽样片头 5 秒内帧 + 12 个均匀点共最多 16 帧，固定位置高对比细线跨帧持久性评分；仅对四角带（上/下 20% 高、左/右 30% 宽）达阈值给 `suspect/OVERLAY_SUSPECT` 提示并生成 `overlay_check.jpg` 抽帧拼图与 `overlay_precheck.json`；中带只记分数不自动报。`auto_shortest_first.ps1` 每个任务开工前自动运行（`[overlay]` 日志），只提示不自动跳过/擦除任务，`-NoOverlayCheck` 可关闭。
 - 新增 `chair_mobile.ps1` 手机版适配工具：增加 `standard120` 档（1080p120 H.264 High@L5.1，20M target/28M max/CQ17，AAC-LC 160k，后缀 `_mobile120.mp4`；样张 1620x1080 120fps 27.9Mbps，对齐主档 SSIM 0.9925/PSNR 45.63dB）；standard（1080p60 H.264 High@L4.2，10Mbps，AAC-LC 48k stereo 160k）/ lite（1080p30 High@L4.0，4.5Mbps，AAC 128k）/ uhd（2160p60 HEVC Main@L5.1 hvc1，20Mbps，AAC 192k）；横竖屏按显示比例自适应且不放大、MP4 faststart、GOP 2s、强制输出规格校验；实测竖屏 2160x3840→1080x1920、3:2→1620x1080、3840x1728 uhd 通过。

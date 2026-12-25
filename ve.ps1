@@ -46,13 +46,17 @@ param(
     [int]$MinFreeGB = 30,
     [switch]$AsrSubs,
     [string]$AsrModel = 'large-v3-turbo',
-    [switch]$NoPopup
+    [switch]$NoPopup,
+    [switch]$LowImpact,
+    [int]$LowImpactDelayMs = 2500
 )
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference    = 'SilentlyContinue'
 # 保持与 auto_shortest_first 的管道解码一致（GBK 936）；子脚本改控制台代码页后每次启动/下次任务会复位
 try { [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(936) } catch { }
+$script:LowImpactActive = [bool]$LowImpact
+if ($script:LowImpactActive) { try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { } }
 
 # 全部工具随 chair 文件夹走：脚本在哪，工具就在哪
 $ChairRoot = Split-Path -Parent $PSCommandPath
@@ -121,6 +125,7 @@ function Fmt-Sec([double]$s) {
     return ('{0:N0} 小时 {1:N0} 分' -f [math]::Floor($s/3600), [math]::Floor(($s % 3600)/60))
 }
 function Say($m) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $m) }
+if ($script:LowImpactActive) { Say ("  [lowimpact] 低占用模式：进程优先级 BelowNormal，补帧块间让出 {0} ms" -f $LowImpactDelayMs) }
 
 # Start-Process 用空格拼接参数数组，路径里带空格/中文时必须自己补引号
 function Quote-Arg([string]$s) {
@@ -813,6 +818,7 @@ foreach ($file in $inputs) {
             Remove-Item -LiteralPath $inDir -Recurse -Force -ErrorAction SilentlyContinue
             $state.lastUpdate = (Now)
             Save-State $statePath $state
+            if ($script:LowImpactActive -and $LowImpactDelayMs -gt 0) { Start-Sleep -Milliseconds $LowImpactDelayMs }
         }
 
         $interpRound++

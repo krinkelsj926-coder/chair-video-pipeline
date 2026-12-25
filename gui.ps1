@@ -143,6 +143,7 @@ $tooltips = @{
     BtnColor = '调色风格：轻微校正（对比/饱和/高光微暖）/ 胶片 S 曲线 / 冷暖分离'
     CkVhs = 'VHS 磁带风格：噪点、抖动、色散（强烈风格化）'
     CkCrt = 'CRT 显像管风格：扫描线、弯曲、暗角（强烈风格化）'
+CkLowImpact = '低占用模式：降低进程优先级，并在每个补帧块之间暂停 2.5 秒给 GPU 留空档（会明显变慢，适合边看视频边挂机）'
     CkAscii = 'ASCII 字符画：只输出字符画，忽略补帧/超分/滤镜/编码设置'
     BtnAsciiCols = '字符画列数：320 / 480 / 160 / 240 列'
     BtnAsciiFps = '字符画帧率：30 / 15 / 60 fps'
@@ -422,6 +423,7 @@ $xaml = @'
           </StackPanel>
           <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
             <CheckBox x:Name="CkCrt" Content="CRT 显像管" VerticalAlignment="Center"/>
+            <CheckBox x:Name="CkLowImpact" Content="低占用" VerticalAlignment="Center" Margin="16,0,0,0"/>
           </StackPanel>
           <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" VerticalAlignment="Center">
             <CheckBox x:Name="CkAscii" Content="ASCII 字符画" VerticalAlignment="Center" Width="122"/>
@@ -499,7 +501,7 @@ $xaml = @'
 '@
 $win = [Windows.Markup.XamlReader]::Parse($xaml)
 $ctl = @{}
-foreach ($n in 'DropZone','DropLabel','DropHint','PickBtn','PickDirBtn','ToolsBtn','CkInterp','BtnFps','CkSuper','BtnScale','CkDenoise','BtnDenoise','CkColor','BtnColor','CkVhs','CkCrt','CkAscii','CkAsr','SetCoverBtn','BtnAsciiCols','BtnAsciiFps','BtnEnc','BtnFx','PreviewText','QueuePanel','RetryBtn','ClearBtn','PauseBtn','StatusText','Bar','StopBtn','StartBtn','LogBox') {
+foreach ($n in 'DropZone','DropLabel','DropHint','PickBtn','PickDirBtn','ToolsBtn','CkInterp','BtnFps','CkSuper','BtnScale','CkDenoise','BtnDenoise','CkColor','BtnColor','CkVhs','CkCrt','CkLowImpact','CkAscii','CkAsr','SetCoverBtn','BtnAsciiCols','BtnAsciiFps','BtnEnc','BtnFx','PreviewText','QueuePanel','RetryBtn','ClearBtn','PauseBtn','StatusText','Bar','StopBtn','StartBtn','LogBox') {
     $ctl[$n] = $win.FindName($n)
 }
 foreach ($tk in $tooltips.Keys) {
@@ -661,6 +663,7 @@ function Save-Settings {
             Color = [bool]$ctl.CkColor.IsChecked
             Vhs = [bool]$ctl.CkVhs.IsChecked
             Crt = [bool]$ctl.CkCrt.IsChecked
+            LowImpact = [bool]$ctl.CkLowImpact.IsChecked
             Ascii = [bool]$ctl.CkAscii.IsChecked
             Asr = [bool]$ctl.CkAsr.IsChecked
             Options = $script:OptValues
@@ -679,7 +682,7 @@ function Load-Settings {
     $script:LoadingSettings = $true
     try {
         $s = Get-Content -LiteralPath $script:SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        foreach ($pair in @(@('CkInterp','Interp'), @('CkSuper','Super'), @('CkDenoise','Denoise'), @('CkColor','Color'), @('CkVhs','Vhs'), @('CkCrt','Crt'), @('CkAscii','Ascii'), @('CkAsr','Asr'))) {
+        foreach ($pair in @(@('CkInterp','Interp'), @('CkSuper','Super'), @('CkDenoise','Denoise'), @('CkColor','Color'), @('CkVhs','Vhs'), @('CkCrt','Crt'), @('CkLowImpact','LowImpact'), @('CkAscii','Ascii'), @('CkAsr','Asr'))) {
             $prop = $s.PSObject.Properties[$pair[1]]
             if ($null -ne $prop -and $null -ne $prop.Value) { $ctl[$pair[0]].IsChecked = [bool]$prop.Value }
         }
@@ -898,6 +901,7 @@ function Update-UiState {
             $c.Opacity = if ($en) { 1.0 } else { 0.42 }
         }
     }
+    if ($ctl.CkLowImpact) { $enLI = (-not $locked) -and (-not $post) -and (-not $ascii); $ctl.CkLowImpact.IsEnabled = $enLI; $ctl.CkLowImpact.Opacity = if ($enLI) { 1.0 } else { 0.42 } }
     $btnStates = @{
         BtnFps = (-not $locked) -and (-not $post) -and (-not $ascii) -and [bool]$ctl.CkInterp.IsChecked
         BtnScale = (-not $locked) -and (-not $post) -and (-not $ascii) -and [bool]$ctl.CkSuper.IsChecked
@@ -1110,7 +1114,7 @@ foreach ($bn in $script:OptionButtonNames) {
     $b.Add_Click({ param($s, $e) Open-OptionMenu $s })
 }
 # 复选框：每次切换后刷新可用状态、输出预览并保存设置
-foreach ($cn in @('CkInterp','CkSuper','CkDenoise','CkColor','CkVhs','CkCrt','CkAscii')) {
+foreach ($cn in @('CkInterp','CkSuper','CkDenoise','CkColor','CkVhs','CkCrt','CkLowImpact','CkAscii')) {
     $cbx = $ctl[$cn]
     $cbx.Add_Click({ On-SettingsChanged })
 }
@@ -1342,6 +1346,7 @@ $ctl.ClearBtn.Add_Click({
     $ctl.CkColor.IsChecked = $false
     $ctl.CkVhs.IsChecked = $false
     $ctl.CkCrt.IsChecked = $false
+    $ctl.CkLowImpact.IsChecked = $false
     $ctl.CkAscii.IsChecked = $false
     $ctl.CkAsr.IsChecked = $false
     $ctl.Bar.Value = 0.0
@@ -1715,12 +1720,13 @@ $ctl.StartBtn.Add_Click({
         '-EncMode',$opt.EncMode,'-TemporalDenoise',$opt.Tdn,'-Cas',$opt.Cas,'-Dither',$opt.Dither,'-NoPopup')
     if ($DeliverDir) { $argList += @('-DeliverDir',(Quote-Arg $DeliverDir),'-MetaDir',(Quote-Arg $MetaDir)) } else { $argList += '-NoDeliver' }
     if (-not $interpOn) { $argList += '-NoInterp' }
+    if ([bool]$ctl.CkLowImpact.IsChecked) { $argList += @('-LowImpact','-LowImpactDelayMs','2500') }
     if ([bool]$ctl.CkAsr.IsChecked) { $argList += @('-AsrSubs','-AsrModel','large-v3-turbo') }
     if ($resume) { $argList += '-Resume' }
     try {
         Add-Content -LiteralPath (Join-Path $OutRoot '_gui_dbg.txt') -Value ("[{0}] CkInterp={1} CkSuper={2} CkDenoise={3} CkColor={4} CkVhs={5} CkCrt={6} -> denoise={7} color={8} resume={9}" -f (Get-Date -Format 'HH:mm:ss'), $ctl.CkInterp.IsChecked, $ctl.CkSuper.IsChecked, $ctl.CkDenoise.IsChecked, $ctl.CkColor.IsChecked, $ctl.CkVhs.IsChecked, $ctl.CkCrt.IsChecked, $opt.Denoise, $opt.Color, $resume)
     } catch { }
-    Log ('启动：补帧=' + $(if ($interpOn) { "$($opt.Fps) fps" } else { '跳过（保持原帧率）' }) + '  超分=' + $opt.Sr + '  降噪=' + $opt.Denoise + '  调色=' + $opt.Color + '  VHS=' + $opt.Vhs + '  CRT=' + $opt.Crt + '  编码=' + $opt.EncMode + $(if ($resume) { '  [续跑]' } else { '' }))
+    Log ('启动：补帧=' + $(if ($interpOn) { "$($opt.Fps) fps" } else { '跳过（保持原帧率）' }) + '  超分=' + $opt.Sr + '  降噪=' + $opt.Denoise + '  调色=' + $opt.Color + '  VHS=' + $opt.Vhs + '  CRT=' + $opt.Crt + '  编码=' + $opt.EncMode + $(if ([bool]$ctl.CkLowImpact.IsChecked) { '  低占用=开' } else { '' }) + $(if ($resume) { '  [续跑]' } else { '' }))
     $logOut = Join-Path $OutRoot '_gui_run.log'
     $logErr = Join-Path $OutRoot '_gui_err.log'
     $script:LogOutFile = $logOut
@@ -1833,6 +1839,7 @@ if ($AutoSource) {
             $ctl.CkColor.IsChecked = $false
             $ctl.CkVhs.IsChecked = $false
             $ctl.CkCrt.IsChecked = $false
+            $ctl.CkLowImpact.IsChecked = $false
             $ctl.CkAscii.IsChecked = $false
             Update-UiState; Update-Preview; Refresh-PlanUi
         }

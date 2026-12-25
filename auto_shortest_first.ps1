@@ -22,7 +22,9 @@
     [switch]$RetryFailed,
     [switch]$NoWait,
     [int]$MinFreeGB = 40,
-    [switch]$NoOverlayCheck
+    [switch]$NoOverlayCheck,
+    [switch]$LowImpact,
+    [int]$LowImpactDelayMs = 2500
 )
 $ErrorActionPreference = 'Continue'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(936) } catch { }
@@ -115,7 +117,7 @@ $videos = @($videos | Sort-Object @{Expression={[double]$_.dur}; Ascending=$true
 $total = $videos.Count
 $videos | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $QueueFile -Encoding UTF8
 Log ('SCAN done count=' + $total + ' totalHours=' + [math]::Round((@($videos | Measure-Object -Property dur -Sum).Sum)/3600.0,2))
-Log ('PROFILE ' + $Profile + ' denoise=' + $Denoise + ' color=' + $Color + ' tdn=' + $TemporalDenoise + ' cas=' + $Cas + ' dither=' + $Dither + ' targetFps=' + $TargetFps + ' superRes=' + $SuperRes)
+Log ('PROFILE ' + $Profile + ' denoise=' + $Denoise + ' color=' + $Color + ' tdn=' + $TemporalDenoise + ' cas=' + $Cas + ' dither=' + $Dither + ' lowImpact=' + [bool]$LowImpact + ' lowImpactDelayMs=' + $LowImpactDelayMs + ' targetFps=' + $TargetFps + ' superRes=' + $SuperRes)
 
 # ---- wait for currently running Chair worker (do not touch user GUI) ----
 $waiting = $true
@@ -242,6 +244,7 @@ foreach ($v in $videos) {
     Save-State
     $childArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$VE,'-Source',$full,'-OutRoot',$OutRoot,'-TargetFps',$TargetFps,'-Scale',$Scale,'-SuperRes',$vSr,'-Denoise',$Denoise,'-Color',$Color,'-Vhs',$Vhs,'-Crt',$Crt,'-EncMode',$EncMode,'-TemporalDenoise',$TemporalDenoise,'-Cas',$Cas,'-Dither',$Dither,'-NoPopup')
     if ($DeliverDir) { $childArgs += @('-DeliverDir',$DeliverDir,'-MetaDir',$MetaDir) } else { $childArgs += '-NoDeliver' }
+    if ($LowImpact) { $childArgs += @('-LowImpact','-LowImpactDelayMs',[string]$LowImpactDelayMs) }
     if ($resume) { $childArgs += '-Resume' }
     try {
         try { [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(936) } catch { }

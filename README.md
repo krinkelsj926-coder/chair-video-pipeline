@@ -1,4 +1,4 @@
-﻿# Chair 视频流水线
+﻿﻿# Chair 视频流水线
 
 > 本地运行的 4K / 120fps 视频处理流水线：补帧、超分、降噪、调色、后处理、自动队列，以及封面、字幕、体检与修复等配套工具。
 
@@ -24,6 +24,7 @@
 - **主流水线 `ve.ps1`**：拆帧 → RIFE 分块补帧 → Real-ESRGAN 超分 → 可选降噪/调色 → NVENC 编码 → 严格帧数校验；失败保留断点，自动重试 GPU 异常。
 - **GUI `gui.ps1`**：ASCII 终端风 WPF 界面，单实例锁；拖拽、参数下拉、处理队列、自动队列监控；「工具箱」提供清理、查重、体检、VFI 伪影雷达、字幕质检/对齐、兼容副档、观感预览。
 - **自动队列 `auto_shortest_first.ps1`**：按源时长从短到长批量处理，独立于 GUI 运行；状态写入 `输出\_auto_shortest\`，隔离区只保留轻量状态/报告。
+  - **低占用模式**：`ve.ps1` / `auto_shortest_first.ps1` 支持 `-LowImpact -LowImpactDelayMs 2500`（GUI 勾选“低占用”）：worker 低于正常优先级，并在每块 RIFE 补帧后让出 2.5 秒，适合一边看视频一边后台跑；不能硬性限 GPU 瞬时占用。
 - **成片收尾**：自动生成金标封面并内嵌为 `attached_pic`、导出/内嵌软字幕（可选 ASR）、写入 `_meta\*.meta.json`、生成处理报告；成片采用暂存复制 + 大小校验 + 原子改名交付到成品库，交付失败保留工作目录成片可 `-Resume` 重试。
 - **配套工具**：`chair_dupe_scan.ps1` 查重、`chair_inspect.ps1` 体检、`chair_vfi_qc.ps1` 伪影雷达、`chair_repair.ps1` 局部修复、`chair_subtitles*.ps1` 字幕、`chair_compat.ps1` 兼容副档、`chair_cleanup.ps1` 安全清理、`chair_cover.ps1` 封面、`chair_finalize.ps1` 一步收尾等。
 - **手机版副档 `chair_mobile.ps1`**：`standard`（1080p60 H.264 High@L4.2 + AAC-LC 48k stereo 160k）、`lite`（1080p30 High@L4.0 + AAC 128k）、`uhd`（2160p60 HEVC Main@L5.1 hvc1 + AAC 192k）、`standard120`（1080p120 H.264 High@L5.1，20M target/28M max/CQ17 + AAC 160k，保留 120 帧高画质）；横竖屏按显示比例自适应、不放大、faststart、GOP 2s、输出规格强校验。示例：`powershell -File chair_mobile.ps1 -Video "E:\Video\Complete\xxx_120fps.mp4" -Tier standard -OutDir "E:\Video\Mobile"`。
