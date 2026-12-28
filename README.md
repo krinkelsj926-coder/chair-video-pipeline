@@ -8,6 +8,48 @@
 当前版本：见 [`VERSION`](VERSION)（SemVer 2.0.0）。用户手册见 [`使用说明.txt`](使用说明.txt)，逐次改动见 [`CHANGELOG.md`](CHANGELOG.md)，详细开发记录见 [`修复与更新说明.txt`](修复与更新说明.txt)。
 
 
+## 这是什么？
+
+**Chair 是一个跑在 Windows 上的自用、半自动视频后期处理流水线。** 它面向一个很具体的目标：把一整库存放的动画 / MMD / MV 视频源，按统一规格自动加工成 **4K、120fps 的高码率收藏成品**，并自动交付到成品片库。
+
+它不是播放器、不是剪辑软件，也不是面向所有人的通用转码工具。它更像一张固定的「加工单」：你往源目录里丢视频，Chair 负责识别规格、补帧、超分、可选降噪调色、编码、生成封面、写入元数据、校验和交付；中途可以停、可以断电续跑，也可以挂后台按源时长自动排队。
+
+### 一条视频在 Chair 里会经历什么？
+
+1. **入队与前检**：扫描源目录（作者环境为 `E:\Video\Change`），读取分辨率、帧率、时长、HDR/10-bit、SAR、音轨等；队列按源时长从短到长处理。开工前可跑水印可疑角标预检，抽 16 帧拼图提示可疑角标（只提示、需人工看拼图确认，不自动擦除）。
+2. **拆帧与补帧**：用 FFmpeg 拆成图像序列，再用 **RIFE v4.26** 分块插帧；支持非整数倍率（如 24/25/29.97/30/50fps → 120fps，29.97fps→120fps 按帧时间统一）。每块都有帧数、坏帧、黑帧检查；遇到显卡驱动瞬态错误（nvlddmkm 153）会冷却并自动重试。块级断点保存在任务目录，失败或中断后可以从断点续跑。
+3. **超分与画质处理**：按片源规则决定是否超分（例如 1080p 源用 **Real-ESRGAN animevideov3 2x** 放大到 4K，原生 4K 源不超分）；可选降噪、时域降噪、s-curve/CAS/dither 等后期处理，`legacy` / `balanced` / `custom` 预设可切换。
+4. **编码与强校验**：用 **NVENC** 编码（HEVC / AV1 / H.264，preview / archive 等档位），交付前严格校验帧数、时长、音画对齐、SAR、黑场等；不合格不交付。
+5. **自动收尾交付**：生成带金标（4K120 / 4K UHD / HDR / Hi-Res 等）的封面并内嵌为 `attached_pic`；按需生成/内嵌软字幕或 ASR 字幕；写 `.meta.json` 元数据和处理报告；通过「暂存复制 + 大小校验 + 原子改名」交付到成品库（默认 `E:\Video\Complete`，元数据在 `_meta\`）。
+6. **手机版副档**：从成品生成适合手机相册/播放器的副档。常用 `standard120` 档 = 1080p 120fps H.264 High@L5.1 高码率 + AAC 48kHz，保留 120 帧；HDR 源先 tonemap 到 SDR；支持竖屏、非方形 SAR 纠正，不放大、faststart。
+
+### 它现在能做什么？
+
+- **整库挂机**：`auto_shortest_first.ps1` 独立于 GUI 按源时长从短到长处理，维护状态、日志、断点，失败自动重试；配合 queue watchdog 可在任务失败后冷却、缩小补帧块或重启，继续从断点跑。
+- **低占用 / 自动让路**：`-LowImpact` 降低 worker 优先级并在每块补帧后让出；检测到前台全屏或常见媒体播放器时自动暂停补帧，切走后继续，适合边看视频边后台跑。
+- **画质与故障工具链**：体检（黑场、冻结、模糊、块效应、响度）、VFI 伪影雷达、自动局部修复（关键帧对齐局部重编码 deblur/deblock/denoise 等）、字幕检查/对齐、重复视频指纹扫描、1080p60/4K60 兼容副档、观感预览、封面更换与内嵌等。
+- **手机版批量**：`chair_mobile_parallel.py` 多 worker 从成品库批量生成手机版；`chair_mobile.ps1` 支持 HDR/HLG/10-bit 转 SDR、SAR 纠正和 `standard` / `lite` / `uhd` / `standard120` 四个档位。
+
+### 适合谁 / 不适合谁
+
+- **适合**：想在 Windows + NVIDIA 电脑上把一批动画 / MMD 源**半自动**加工成 4K 120fps 收藏、并愿意按本机路径改脚本的人。
+- **不适合**：想用它剪视频、直播/录屏、做通用转码站、或给不懂脚本的人当成品软件分发。它没有安装器、没有统一配置界面、没有跨平台支持，路径和工具目录按作者本机环境写死。
+
+### 入口速查
+
+| 想做什么 | 用哪个 |
+|---|---|
+| 图形界面单文件/批量处理、查看队列 | `Chair.vbs` / `Chair.bat`（`gui.ps1`） |
+| 单条主流水线（可脚本调用） | `ve.ps1`（参数见 `使用说明.txt`） |
+| 源目录自动排队挂机 | `auto_shortest_first.ps1` |
+| 成片生成手机版 | `chair_mobile.ps1 -Video <成品> -Tier standard120 -OutDir <目录>` |
+| 手机版并发批量 | `chair_mobile_parallel.py` |
+| 开工前水印角标预检 | `chair_overlay_precheck.ps1 -Video <源>` |
+| 成品体检 / 修复 / 查重 / 字幕 | `chair_inspect.ps1`、`chair_repair_auto.ps1`、`chair_dupe_scan.ps1`、`chair_subtitles*.ps1` |
+
+> 仓库只包含脚本与文档；`tools/` 中的 FFmpeg、RIFE、Real-ESRGAN、ASR 模型与 `ascii/` 的 MSYS2 需要按本机环境准备（约 5GB）。示例路径和部分硬编码规则需要按你的目录修改。
+
+
 ## 运行要求
 
 - Windows 10/11 64 位，系统自带 Windows PowerShell 5.1；无需安装 Python/ffmpeg。
@@ -22,7 +64,7 @@
 
 完整操作见 [`使用说明.txt`](使用说明.txt)。
 
-## 主要能力
+## 主要能力（细节）
 - **开工前水印预检**：`chair_overlay_precheck.ps1 -Video <成片/源>` 抽帧生成 `overlay_check.jpg` 并提示四角带固定水印/台标可疑区（仅提示，需人工确认，不自动擦除）；队列脚本每个任务开工前自动跑一次，日志看 `[overlay]`/`OVERLAY_SUSPECT`，`-NoOverlayCheck` 可关闭。
 
 - **主流水线 `ve.ps1`**：拆帧 → RIFE 分块补帧 → Real-ESRGAN 超分 → 可选降噪/调色 → NVENC 编码 → 严格帧数校验；失败保留断点，自动重试 GPU 异常。
