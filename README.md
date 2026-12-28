@@ -1,8 +1,12 @@
-﻿﻿﻿# Chair 视频流水线
+﻿# Chair
 
-> 本地运行的 4K / 120fps 视频处理流水线：补帧、超分、降噪、调色、后处理、自动队列，以及封面、字幕、体检与修复等配套工具。
+> **Chair = 把「轮椅子 (Wheelchair)」的 Wheel 拆掉，只剩 Chair。**
+> 名字取自「轮椅上的人」——一个**自用、半自动**的视频后期处理流水线：4K / 120fps 补帧、超分、降噪、调色、编码，以及自动队列、封面、字幕、体检、修复和手机版副档。
+>
+> **这是个人自用项目，不是开箱即用的通用软件。** 脚本里保留着本机路径（如 `F:\Chao Fen\Chair`、`E:\Video\...`），运行依赖本地 `tools/`（FFmpeg、RIFE、Real-ESRGAN、ASR 模型，约 5GB）与 `ascii/`（MSYS2）；**这些第三方组件不在本仓库里**。本项目不做通用配置适配，不保证在其他机器/其他片源上直接可运行，也不提供安装器或技术支持；公开仓库仅用于分享源码与实现思路，按现状（AS IS）提供，使用前请自行修改路径、准备工具与模型。
 
-当前版本：见 [`VERSION`](VERSION)（SemVer 2.0.0）。用户使用说明见 [`使用说明.txt`](使用说明.txt)，逐次改动见 [`CHANGELOG.md`](CHANGELOG.md)，详细开发记录见 [`修复与更新说明.txt`](修复与更新说明.txt)。
+当前版本：见 [`VERSION`](VERSION)（SemVer 2.0.0）。用户手册见 [`使用说明.txt`](使用说明.txt)，逐次改动见 [`CHANGELOG.md`](CHANGELOG.md)，详细开发记录见 [`修复与更新说明.txt`](修复与更新说明.txt)。
+
 
 ## 运行要求
 
@@ -12,7 +16,7 @@
 
 ## 快速开始
 
-1. 双击 `启动 Chair.vbs`（无黑窗口，推荐）或 `启动 Chair.bat`。若 Windows 弹出「打开文件 - 安全警告」，选择「运行」。
+1. 双击 `Chair.vbs`（无黑窗口，推荐）或 `Chair.bat`。若 Windows 弹出「打开文件 - 安全警告」，选择「运行」。
 2. 拖入视频/文件夹，或用「选择文件」「选择文件夹」；按需勾选补帧/超分/降噪/调色等参数，点击「开始」。
 3. 主流水线成片自动交付到 `E:\Video\Complete\<成片名>.mp4`，元数据统一写到 `E:\Video\Complete\_meta\<成片名>.meta.json`（`-DeliverDir` / `-MetaDir` 可改，`-NoDeliver` 退回旧行为）。中间帧、断点、日志与报告仍留在 `输出\`；成功后中间帧 `w\` 自动清理，失败/中断任务的断点保留，可续跑。
 
@@ -87,3 +91,9 @@ Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
 - 版本遵循 SemVer 2.0.0：`MAJOR.MINOR.PATCH[-预发布][+构建]`；解析与比较在 [`lib/ChairVersion.ps1`](lib/ChairVersion.ps1)，有完整单元测试覆盖官方优先级规则。
 - 发版时：更新 `VERSION` → 在 `CHANGELOG.md` 增加同版本小节 → 运行 `scripts\dev-check.ps1` → 打标签。
 - `CHANGELOG.md` 面向用户与集成方；`修复与更新说明.txt` 为历史开发流水记录，保留不删。
+
+## 许可证
+
+本项目采用 MIT License，详见 [`LICENSE`](LICENSE)。
+
+本项目为个人自用工具，公开源码不构成对通用适配、任何特定片源处理效果或第三方组件授权的保证；`tools/`、`ascii/` 中的第三方软件/模型遵循各自许可证，不包含在本仓库中。
