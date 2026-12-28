@@ -60,13 +60,14 @@ $isHdr = ($transfer -match 'smpte2084|arib-std-b67')
 $is10bit = ($pix -match '10le|10be|p010|12le|12be|16le|16be')
 # 2026-12-24: 不再拒绝 HDR/10bit 源：PQ/HLG 先 tonemap(hable) 到 SDR bt709；10bit SDR 仅降位深到 8bit yuv420p
 $sar = [string]$vs.sample_aspect_ratio
-if ($sar -and $sar -ne '1:1' -and $sar -ne '0:1' -and $sar -ne 'N/A') {
-    $sp = $sar -split ':'; if ($sp.Count -eq 2 -and [double]$sp[1] -ne 0) { $snr = [double]$sp[0] / [double]$sp[1]; if ([math]::Abs($snr - 1.0) -gt 0.02) { throw ('暂不支持非方形像素（SAR ' + $sar + '）源；请先转为 1:1') } }
+$snr = 1.0
+if ($sar -and $sar -ne '0:1' -and $sar -ne 'N/A') {
+    $sp = $sar -split ':'; if ($sp.Count -eq 2 -and [double]$sp[1] -ne 0) { $snr = [double]$sp[0] / [double]$sp[1] }
 }
-$rot = 0
+# 支持非方形像素（SAR != 1:1）：按显示宽高计算目标尺寸，缩放滤镜会同时纠正像素宽高比
 if ($vs.tags -and $vs.tags.rotate) { [void][int]::TryParse([string]$vs.tags.rotate, [ref]$rot) }
 if ($rot -eq 0 -and $vs.side_data_list) { foreach ($sd in @($vs.side_data_list)) { if ($sd.rotation) { [void][int]::TryParse([string]$sd.rotation, [ref]$rot) } } }
-$dispW = [int]$vs.width; $dispH = [int]$vs.height
+$dispW = [int][math]::Round([double]$vs.width * $snr); $dispH = [int]$vs.height
 if (([math]::Abs($rot) % 180) -eq 90) { $tmp = $dispW; $dispW = $dispH; $dispH = $tmp }
 $vdur = 0.0
 if ($vs.duration) { $vdur = [double]$vs.duration } elseif ($src.format.duration) { $vdur = [double]$src.format.duration }

@@ -92,7 +92,7 @@ def main():
         t0 = time.time()
         cmd = ['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',TOOL,'-Video',src_path,'-Tier',args.tier,'-OutDir',args.out_dir,'-Json']
         try:
-            p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=14400, creationflags=0x08000000)
+            p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=28800, creationflags=0x08000000)
             rc = p.returncode
             err = (p.stderr or b'').decode('utf-8', errors='replace').strip()
             out = (p.stdout or b'').decode('utf-8', errors='replace').strip()

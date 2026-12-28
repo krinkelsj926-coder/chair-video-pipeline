@@ -6,6 +6,7 @@
 ## [Unreleased]
 
 ### Added
+- `chair_mobile.ps1` 支持非方形像素（SAR）源：按 SAR 换算显示宽高再等比缩放，把变形像素纠正为方形像素并输出对应比例（例如 Daisuke 3840x2160 SAR 3:4→1440x1080 正方形像素 120fps；5 秒片段与 14650 帧完整成片验证通过，H.264 High@L5.1，约 388.6MB）；`chair_mobile_parallel.py` 单文件超时由 14400s 调整为 28800s，避免 32 分钟长片（f_locker）再次超时。
 - 新增“低占用模式”（`-LowImpact [-LowImpactDelayMs 2500]`）：worker 及子进程使用 BelowNormal 优先级，每个 RIFE 补帧块完成后让出 2.5 秒（可调）降低 GPU 占空比，适合边看视频边挂机；GUI 参数区新增“低占用”复选框，自动队列/手动处理均生效。实测沙盒 320x180 30→60：日志 `[lowimpact]`、块完成后约 2 s 间隔、72 帧校验通过；真实队列 07:36 以 `-LowImpact -LowImpactDelayMs 2500` 从 `c000–c031` 续跑《挣扎的内心》，worker 优先级确认 BelowNormal，Pester 25 passed。注意：只能降低优先级与平均 GPU 占空比，无法硬性限制 RIFE 瞬时 GPU 占用。
 - `chair_mobile.ps1` 支持 HDR/10bit 主成片：PQ/HLG 先缩放到目标手机分辨率后在 linear 域 tonemap(hable, desat=0) 到 bt709 SDR 8bit；10bit SDR（如 bt709 yuv420p10le）仅降位深到 yuv420p；输出 JSON 增 `hdrTonemap`/`tenBitToEight` 与源 `colorTransfer/pixFmt`。实测 EXPO 16th PV、Miku HDR10+、[A]ddiction、鸟之诗 4 个此前失败的源 2–5 秒前缀均可生成 standard120（1920x1080 120fps H.264 High@L5.1）；Miku 5 秒片段 19.7s（先缩放后 tonemap 比先 tonemap 快约 2×）。
 - 新增 `chair_overlay_precheck.ps1` + `chair_overlay_precheck.py` 开工前水印/台标抽帧预检：抽样片头 5 秒内帧 + 12 个均匀点共最多 16 帧，固定位置高对比细线跨帧持久性评分；仅对四角带（上/下 20% 高、左/右 30% 宽）达阈值给 `suspect/OVERLAY_SUSPECT` 提示并生成 `overlay_check.jpg` 抽帧拼图与 `overlay_precheck.json`；中带只记分数不自动报。`auto_shortest_first.ps1` 每个任务开工前自动运行（`[overlay]` 日志），只提示不自动跳过/擦除任务，`-NoOverlayCheck` 可关闭。
