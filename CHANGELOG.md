@@ -3,9 +3,10 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
-## [Unreleased]
+## [0.11.0] - 2026-12-31
 
 ### Added
+- 新增保持帧/重复帧保护（HoldFix，默认开启）：`lib/ChairTemporal.ps1` 提供 `Find-ChairHoldPairs` / `Get-ChairTemporalReplacements`；`ve.ps1` 在硬切修复后以 320 宽同时统计相邻源帧 SSIM 与帧差（YMAX/YAVG），把一拍二、一拍三、重复静帧区间的 RIFE 中间帧替换为最近源帧，减少线条抖动；静态背景上真实小运动（YMAX 大）不命中；对压缩噪声造成的近完全一致静帧放宽为 SSIM≥0.9999、YMAX≤32、YAvg≤0.05。新增 `ve.ps1` 参数 `-HoldSsim`（0.998）、`-HoldMaxDiff`（12）、`-HoldMaxAvgDiff`（2.0）、`-NoHoldFix`，状态与 meta 增加 `holdsDetected`/`holdsFixed`/`holdFix` 等字段并保留旧断点兼容；完成标记 `w\.holdfix_done_v1`。合成 48 帧 30→120fps 端到端验证：识别 31 处保持帧、替换 93 帧且与最近源帧逐字节一致，192 帧/1.6s 校验通过；`tests/ChairTemporal.Tests.ps1` 8 项通过。
 - `chair_mobile.ps1` 支持非方形像素（SAR）源：按 SAR 换算显示宽高再等比缩放，把变形像素纠正为方形像素并输出对应比例（例如 Daisuke 3840x2160 SAR 3:4→1440x1080 正方形像素 120fps；5 秒片段与 14650 帧完整成片验证通过，H.264 High@L5.1，约 388.6MB）；`chair_mobile_parallel.py` 单文件超时由 14400s 调整为 28800s，避免 32 分钟长片（f_locker）再次超时。
 - 新增“低占用模式”（`-LowImpact [-LowImpactDelayMs 2500]`）：worker 及子进程使用 BelowNormal 优先级，每个 RIFE 补帧块完成后让出 2.5 秒（可调）降低 GPU 占空比，适合边看视频边挂机；GUI 参数区新增“低占用”复选框，自动队列/手动处理均生效。实测沙盒 320x180 30→60：日志 `[lowimpact]`、块完成后约 2 s 间隔、72 帧校验通过；真实队列 07:36 以 `-LowImpact -LowImpactDelayMs 2500` 从 `c000–c031` 续跑《挣扎的内心》，worker 优先级确认 BelowNormal，Pester 25 passed。注意：只能降低优先级与平均 GPU 占空比，无法硬性限制 RIFE 瞬时 GPU 占用。
 - `chair_mobile.ps1` 支持 HDR/10bit 主成片：PQ/HLG 先缩放到目标手机分辨率后在 linear 域 tonemap(hable, desat=0) 到 bt709 SDR 8bit；10bit SDR（如 bt709 yuv420p10le）仅降位深到 yuv420p；输出 JSON 增 `hdrTonemap`/`tenBitToEight` 与源 `colorTransfer/pixFmt`。实测 EXPO 16th PV、Miku HDR10+、[A]ddiction、鸟之诗 4 个此前失败的源 2–5 秒前缀均可生成 standard120（1920x1080 120fps H.264 High@L5.1）；Miku 5 秒片段 19.7s（先缩放后 tonemap 比先 tonemap 快约 2×）。

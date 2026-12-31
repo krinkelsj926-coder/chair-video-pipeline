@@ -126,3 +126,22 @@ Describe '低占用模式与自动让路静态契约' {
         $script:gui | Should -Not -Match "\[自动队列 \{0\}/\{1\}\]"
     }
 }
+
+Describe '保持帧 HoldFix 静态契约' {
+    It 've.ps1 引入 ChairTemporal 并提供 HoldFix 参数/完成标记/状态与 meta 字段' {
+        $script:ve | Should -Match 'ChairTemporal'
+        $script:ve | Should -Match 'HoldSsim'
+        $script:ve | Should -Match 'NoHoldFix'
+        $script:ve | Should -Match 'holdfix_done_v1'
+        $script:ve | Should -Match 'holdsDetected'
+        $script:ve | Should -Match 'Get-ChairTemporalReplacements'
+        $script:ve | Should -Match 'Find-ChairHoldPairs'
+        $script:ve | Should -Match 'ChairTemporal'
+        (Get-Source 'lib\ChairTemporal.ps1') | Should -Match '0\.9999'
+    }
+    It '统计解析保留科学计数法与尾帧上限截断' {
+        $script:ve | Should -Match '0-9\.eE'
+        $script:ve | Should -Match 'holdPairLimit'
+        $script:ve | Should -Match 'RemoveAt'
+    }
+}
