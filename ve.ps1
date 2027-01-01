@@ -126,9 +126,14 @@ function Test-JpegFile {
 function Now { Get-Date -Format 'yyyy-MM-dd HH:mm:ss' }
 function Fmt-Sec([double]$s) {
     if ($s -lt 0 -or [double]::IsNaN($s) -or [double]::IsInfinity($s)) { return '?' }
-    if ($s -lt 60) { return ('{0:N0} 秒' -f $s) }
-    if ($s -lt 3600) { return ('{0:N0} 分 {1:N0} 秒' -f [math]::Floor($s/60), ($s % 60)) }
-    return ('{0:N0} 小时 {1:N0} 分' -f [math]::Floor($s/3600), [math]::Floor(($s % 3600)/60))
+    # 先四舍五入到整秒再拆分，避免 59.6 秒显示成 “0 分 60 秒”
+    $total = [int64][math]::Round($s)
+    if ($total -lt 60) { return ('{0} 秒' -f $total) }
+    $h = [int][math]::Floor($total / 3600)
+    $m = [int][math]::Floor(($total % 3600) / 60)
+    $sec = [int]($total % 60)
+    if ($h -gt 0) { return ('{0} 小时 {1} 分' -f $h, $m) }
+    return ('{0} 分 {1} 秒' -f $m, $sec)
 }
 function Say($m) { Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $m) }
 if ($script:LowImpactActive) { Say ("  [lowimpact] 低占用模式：进程优先级 BelowNormal，补帧块间让出 {0} ms，自动让路={1}" -f $LowImpactDelayMs, (-not $NoAutoYield)) }
@@ -1202,7 +1207,7 @@ foreach ($file in $inputs) {
             $s = 2
             if ($SuperRes -eq '4x') { $s = 4 }
             elseif ($SuperRes -eq '3x') { $s = 3 }
-            Say ("  [superres] $SuperRes 超分中（$interpCount 帧，单进程约 {0}/秒）..." -f (Fmt-Sec ($interpCount * 0.156)))
+            Say ("  [superres] $SuperRes 超分中（$interpCount 帧，按经验速率预计约 {0}）... " -f (Fmt-Sec ($interpCount * 0.156)))
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             $esrErr = Join-Path $OutRoot 'esrgan.err.log'
             $esrOut = Join-Path $OutRoot 'esrgan.out.log'

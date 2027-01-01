@@ -3,6 +3,11 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [Unreleased]
+
+### Fixed
+- 修正 `ve.ps1` 进度 ETA 文案：`Fmt-Sec` 先把秒数四舍五入到整秒再拆分，避免出现“8 分 60 秒”；超分启动提示改为“按经验速率预计约 …”，不再出现“33 分 22 秒/秒”。
+
 ## [0.11.0] - 2026-12-31
 
 ### Added
