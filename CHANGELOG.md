@@ -3,6 +3,11 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.14.0] - 2027-01-02
+
+### Added
+- 阶段2省算力：超分阶段新增重复帧复用（Superres dedup）。HoldFix/CutFix 复制得到的重复输出帧只对代表帧做一次 Real-ESRGAN 超分，再把结果复制回所有重复帧；重复输出逐字节一致。新增 `-NoSrDedup` 关闭复用；meta/state 记录 srDedupTotal/srDedupUnique/srDedupSkipped。去重复用启用时本次临时关闭 pipe-overlap，避免补齐前开始编码；无重复时零额外开销。
+
 ## [0.13.1] - 2027-01-02
 
 ### Changed

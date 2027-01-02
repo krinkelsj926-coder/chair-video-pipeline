@@ -215,3 +215,24 @@ Describe '源素材基线与成片双检工具契约' {
         $script:dqpy | Should -Match 'compare_sheet\.jpg'
     }
 }
+
+Describe '超分重复帧复用（阶段2）契约' {
+    BeforeAll {
+        $script:srd = Get-Content -LiteralPath (Join-Path $script:repoRoot 'lib\ChairSrDedup.ps1') -Raw -Encoding UTF8
+        $script:ve2 = Get-Content -LiteralPath (Join-Path $script:repoRoot 've.ps1') -Raw -Encoding UTF8
+    }
+    It '去重复用库含 manifest schema 与硬链接/复制/补齐函数' {
+        $script:srd | Should -Match 'chair\.sr_dedup\.v1'
+        $script:srd | Should -Match 'Get-ChairFileMd5'
+        $script:srd | Should -Match 'Prepare-ChairSrDedup'
+        $script:srd | Should -Match 'Complete-ChairSrDedup'
+        $script:srd | Should -Match 'New-Item -ItemType HardLink'
+    }
+    It 've.ps1 超分阶段接入去重复用并避免未补齐前开启 pipe-overlap' {
+        $script:ve2 | Should -Match 'ChairSrDedup\.ps1'
+        $script:ve2 | Should -Match '\[switch\]\$NoSrDedup'
+        $script:ve2 | Should -Match 'Prepare-ChairSrDedup'
+        $script:ve2 | Should -Match 'Complete-ChairSrDedup'
+        $script:ve2 | Should -Match '重复帧复用启用'
+    }
+}

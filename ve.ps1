@@ -16,6 +16,7 @@ param(
     [ValidateRange(0,255)][double]$HoldMaxDiff = 12,
     [ValidateRange(0,255)][double]$HoldMaxAvgDiff = 2.0,
     [switch]$NoHoldFix,
+    [switch]$NoSrDedup,
     [switch]$Resume,
     [switch]$Allow4KInterpolate,
     [int]$PreWidth = 0,
@@ -77,6 +78,7 @@ $RIFEM   = Join-Path $ChairRoot "tools\rife\rife-v4.26"
 $ESR     = Join-Path $ChairRoot "tools\realesrgan-ncnn\realesrgan-ncnn-vulkan.exe"
 $ESRM    = Join-Path $ChairRoot "tools\realesrgan-ncnn\models"
 . (Join-Path $ChairRoot "lib\ChairTemporal.ps1")
+. (Join-Path $ChairRoot "lib\ChairSrDedup.ps1")
 
 if ($null -eq $script:ChairJpegReady) {
     $script:ChairJpegReady = $false
@@ -1184,6 +1186,7 @@ foreach ($file in $inputs) {
 
     # ---- stage: superres (optional) ----
     $videoSource = if ($NoInterp) { $framesDir } else { $outDir }
+    $srDedupInfo = $null
     if ($SuperRes -ne 'none') {
         $srFrameCount = 0
         if (Test-Path -LiteralPath $srDir) {
@@ -1199,6 +1202,21 @@ foreach ($file in $inputs) {
             $s = 2
             if ($SuperRes -eq '4x') { $s = 4 }
             elseif ($SuperRes -eq '3x') { $s = 3 }
+            $srDedup = $null
+            $srRunInput = $srInDir
+            if (-not $NoSrDedup) {
+                try {
+                    $srDedup = Prepare-ChairSrDedup -InDir $srInDir -OutDir $srDir -StageDir (Join-Path $dir 'w\sr_unique_in') -Manifest (Join-Path $dir 'w\sr_dedup.json')
+                    if ($srDedup) {
+                        $srDedupInfo = $srDedup
+                        if (-not $srDedup.useOriginalInput -and -not $srDedup.nothingToDo) { $srRunInput = $srDedup.stageDir }
+                        Say ("  [superres] 重复帧复用：输入 {0} 帧，唯一 {1} 帧，重复 {2} 帧；需超分 {3} 帧" -f $srDedup.total, $srDedup.unique, $srDedup.duplicate, $srDedup.need)
+                    }
+                } catch {
+                    Say ("  [superres] 重复帧复用准备失败，回退全量超分：" + $_.Exception.Message)
+                    $srDedup = $null; $srDedupInfo = $null; $srRunInput = $srInDir
+                }
+            }
             Say ("  [superres] $SuperRes 超分中（$interpCount 帧，按经验速率预计约 {0}）... " -f (Fmt-Sec ($interpCount * 0.156)))
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
             $esrErr = Join-Path $OutRoot 'esrgan.err.log'
@@ -1213,21 +1231,29 @@ foreach ($file in $inputs) {
             $srLinkOk = $false
             try {
                 New-Item -ItemType Directory -Path $srLinkRoot -Force -ErrorAction Stop | Out-Null
-                New-Item -ItemType Junction -Path $srLinkIn -Target $srInDir -ErrorAction Stop | Out-Null
+                New-Item -ItemType Junction -Path $srLinkIn -Target $srRunInput -ErrorAction Stop | Out-Null
                 New-Item -ItemType Junction -Path $srLinkOut -Target $srDir -ErrorAction Stop | Out-Null
                 $srEsrIn = $srLinkIn; $srEsrOut = $srLinkOut; $srLinkOk = $true
                 Say '  [superres] 使用短 ASCII 路径联接调用 Real-ESRGAN（规避 emoji/超长路径写入崩溃）'
             } catch {
                 Say ('  [superres] 短路径联接创建失败，回退原路径: ' + $_.Exception.Message)
             }
-            $esrProc = Start-Process -FilePath $ESR `
-                -ArgumentList @('-i',(Quote-Arg $srEsrIn),'-o',(Quote-Arg $srEsrOut),'-s',"$s",'-n','realesr-animevideov3','-m',(Quote-Arg $ESRM),'-g','0','-f','jpg') `
-                -PassThru -WindowStyle Hidden `
-                -RedirectStandardError $esrErr -RedirectStandardOutput $esrOut
-            $null = $esrProc.Handle
+            $skipSrRun = [bool]($srDedup -and $srDedup.nothingToDo)
+            $esrProc = $null
+            if (-not $skipSrRun) {
+                $esrProc = Start-Process -FilePath $ESR `
+                    -ArgumentList @('-i',(Quote-Arg $srEsrIn),'-o',(Quote-Arg $srEsrOut),'-s',"$s",'-n','realesr-animevideov3','-m',(Quote-Arg $ESRM),'-g','0','-f','jpg') `
+                    -PassThru -WindowStyle Hidden `
+                    -RedirectStandardError $esrErr -RedirectStandardOutput $esrOut
+                $null = $esrProc.Handle
+            } else {
+                Say ("  [superres] 唯一帧均已有输出，跳过 Real-ESRGAN 调用，直接补齐 {0} 帧重复输出" -f $srDedup.duplicate)
+            }
             # ---- 流水重叠：超分还在跑时，另起一个进程边产出边分段编码 ----
             $pipeProc = $null
-            if ($PipeOverlap -and $vfColor) {
+            $srDedupStaged = [bool]($srDedup -and -not $srDedup.useOriginalInput -and -not $srDedup.nothingToDo)
+            if ($srDedupStaged -and $PipeOverlap) { Say '  [pipe] 重复帧复用启用（输入已去重），本次不启用流水重叠编码，避免重复帧未补齐时开始编码' }
+            if ($PipeOverlap -and $vfColor -and -not $srDedupStaged) {
                 try {
                     $vfFile = Join-Path $dir 'w\vf_pipe.txt'
                     [System.IO.File]::WriteAllText($vfFile, $vfColor, (New-Object System.Text.UTF8Encoding($false)))
@@ -1253,7 +1279,7 @@ foreach ($file in $inputs) {
                 }
             }
             $lastSay = 0.0
-            while (-not $esrProc.HasExited) {
+            while ($esrProc -and -not $esrProc.HasExited) {
                 Start-Sleep -Seconds 10
                 $esrProc.Refresh()
                 if ($esrProc.HasExited) { break }
@@ -1279,7 +1305,27 @@ foreach ($file in $inputs) {
                 } catch { }
             }
             $srFrameCount = @(Get-ChildItem -LiteralPath $srDir -Filter *.jpg).Count
-            Say ("  [superres] 完成 {0}/{1} 帧 {2:N0}s exit={3}" -f $srFrameCount, $interpCount, $sw.Elapsed.TotalSeconds, $esrProc.ExitCode)
+            $srEsrExit = 0
+            if ($esrProc) { $srEsrExit = $esrProc.ExitCode }
+            $srDedupCopied = 0; $srDedupFailed = 0
+            if ($srDedup) {
+                try {
+                    $srFin = Complete-ChairSrDedup -Manifest $srDedup.manifest
+                    if ($srFin) {
+                        $srDedupCopied = [int]$srFin.copied; $srDedupFailed = [int]$srFin.failed
+                        Say ("  [superres] 重复帧复用完成：补齐复制 {0} 帧，失败 {1}，输出 {2}/{3} 帧" -f $srFin.copied, $srFin.failed, $srFin.present, $srFin.total)
+                        $state | Add-Member -NotePropertyName srDedupTotal -NotePropertyValue ([int]$srFin.total) -Force
+                        $state | Add-Member -NotePropertyName srDedupUnique -NotePropertyValue ([int]$srFin.unique) -Force
+                        $state | Add-Member -NotePropertyName srDedupSkipped -NotePropertyValue ([int]$srFin.duplicate) -Force
+                    }
+                } catch { Say ("  [superres] 重复帧复用补齐失败：" + $_.Exception.Message); $srDedupFailed++ }
+                $stageClean = Join-Path $dir 'w\sr_unique_in'
+                if (Test-Path -LiteralPath $stageClean) { Remove-Item -LiteralPath $stageClean -Recurse -Force -ErrorAction SilentlyContinue }
+                $state.lastUpdate = (Now)
+                Save-State $statePath $state
+            }
+            $srFrameCount = @(Get-ChildItem -LiteralPath $srDir -Filter *.jpg).Count
+            Say ("  [superres] 完成 {0}/{1} 帧 {2:N0}s exit={3}" -f $srFrameCount, $interpCount, $sw.Elapsed.TotalSeconds, $srEsrExit)
             $secSr = $sw.Elapsed.TotalSeconds
             if ($srFrameCount -lt $interpCount) {
                 Say ("  [superres] 超分失败：只产出 {0}/{1} 帧，判为失败（中间帧保留，可直接重跑）" -f $srFrameCount, $interpCount)
@@ -1740,9 +1786,9 @@ foreach ($file in $inputs) {
             outputFile = [IO.Path]::GetFileName($deliverPath)
             video = [ordered]@{ codec=$outCodec; width=$outW; height=$outH; fps=$vr; frames=$vf; duration=[math]::Round($vd,3); sizeMB=[math]::Round($outLen/1MB,2); bitrateMbps=$outMbps; sar=$vSarOut }
             audio = [ordered]@{ present=($ad -gt 0); duration=[math]::Round($ad,3); codec='AAC'; bitrate='256k' }
-            quality = [ordered]@{ blackSegments=$black; verify='passed'; holdsDetected=([int]$state.holdsDetected); holdsFixed=([int]$state.holdsFixed) }
+            quality = [ordered]@{ blackSegments=$black; verify='passed'; holdsDetected=([int]$state.holdsDetected); holdsFixed=([int]$state.holdsFixed); srDedupTotal=([int]$state.srDedupTotal); srDedupUnique=([int]$state.srDedupUnique); srDedupSkipped=([int]$state.srDedupSkipped) }
             source = [ordered]@{ path=$file.FullName; sizeMB=[math]::Round($srcSize/1MB,2); frames=$frameCount; srcFps=$srcFps; srcVideoDur=[math]::Round($srcVideoDur,3); videoStartOffsetSec=[math]::Round([double]$videoStartOffset,6) }
-            params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize; holdFix=(-not $NoHoldFix); holdSsim=$HoldSsim; holdMaxDiff=$HoldMaxDiff; holdMaxAvgDiff=$HoldMaxAvgDiff }
+            params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize; holdFix=(-not $NoHoldFix); holdSsim=$HoldSsim; holdMaxDiff=$HoldMaxDiff; holdMaxAvgDiff=$HoldMaxAvgDiff; srDedup=(-not $NoSrDedup) }
             timing = [ordered]@{ totalSec=[int]((Get-Date) - $tFile).TotalSeconds; interpSec=[int]$secInterp; superresSec=[int]$secSr; encodeSec=[int]$secEncode }
             tags = @('chair','video','4k120')
         }
