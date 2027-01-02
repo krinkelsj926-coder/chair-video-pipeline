@@ -54,6 +54,7 @@
 | 按镜头调色体检（只读，LUT建议） | `chair_shot_grade.ps1 -Video <成片/源> [-Start 秒 -Duration 秒]` |
 | 源素材基线 + 成片对照双检（只读） | `chair_delivery_qc.ps1 -Source <源视频> [-Final <成片>] |
 | 已有成片补回额外音轨（非默认轨） | `chair_audio_tracks.ps1 -Video <成片> -Source <源视频> [-OutDir <目录>]` |
+| 可选高质去水印（alpha-aware + ProPainter，慢） | `chair_watermark_remove.ps1 -Video <视频> -Mask <同尺寸掩码PNG> -OutDir <目录>` |
 | 无损裁片尾/结束卡（流复制，可备份替换） | `chair_trim_tail.ps1 -Video <成片> -CutAt <秒> [-Replace]` |
 | 成品体检 / 修复 / 查重 / 字幕 | `chair_inspect.ps1`、`chair_repair_auto.ps1`、`chair_dupe_scan.ps1`、`chair_subtitles*.ps1` |
 

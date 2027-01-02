@@ -3,6 +3,11 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.15.2] - 2027-01-02
+
+### Added
+- 新增 `chair_watermark_remove.ps1` 可选包装：调用外部 alpha-aware-watermark + ProPainter 镜像/视频修补环境擦除静态水印（需自备同尺寸掩码 PNG，只读输入，默认 NVENC 快速编码、支持帧段/缩放/CPU x264、输出 `.wm_result.json`）。
+
 ## [0.15.1] - 2027-01-02
 
 ### Added

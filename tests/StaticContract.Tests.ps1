@@ -312,3 +312,17 @@ Describe '片尾无损裁切工具契约' {
         $s | Should -Match 'BackupDir'
     }
 }
+
+Describe '可选去水印包装工具契约' {
+    It 'chair_watermark_remove 包装契约齐全' {
+        $wm = Join-Path $PSScriptRoot '..\chair_watermark_remove.ps1'
+        Test-Path $wm | Should -BeTrue
+        $s = Get-Content -LiteralPath $wm -Raw -Encoding UTF8
+        $s | Should -Match 'chair\.watermark_remove\.v1'
+        $s | Should -Match 'watermark_remover\.cli'
+        $s | Should -Match '--key-mask'
+        $s | Should -Match '--propainter'
+        $s | Should -Match 'AWM_FAST_NVENC'
+        $s | Should -Match 'Push-Location -LiteralPath \$AlphaDir'
+    }
+}
