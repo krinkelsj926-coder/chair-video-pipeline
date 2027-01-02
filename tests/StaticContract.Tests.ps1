@@ -159,3 +159,13 @@ Describe '硬切 CutFix 等时长契约（回归护栏）' {
         $script:ve | Should -Match '-PairIndices @\(\$holdPairsValid\)[^\r\n]*-Pick "previous"'
     }
 }
+Describe 'Hi-Res 封面徽章严格判定契约' {
+    BeforeAll { $script:cover = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_cover.ps1') -Raw -Encoding UTF8 }
+    It '仅真无损 96k/24bit 或 DSD 且 >24k 实测有内容才显示 Hi-Res 金标' {
+        $script:cover | Should -Match '-ge 96000'
+        $script:cover | Should -Match '-ge 24'
+        $script:cover | Should -Match 'highpass=f=24000'
+        $script:cover | Should -Match 'mean_volume'
+        $script:cover | Should -Not -Match '\$asr -ge 88200'
+    }
+}

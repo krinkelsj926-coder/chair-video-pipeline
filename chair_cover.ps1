@@ -23,10 +23,33 @@ if (-not $probe -or -not $probe.streams -or $probe.streams.Count -lt 1) { throw 
 $vs = $probe.streams[0]; $vw = [int]$vs.width; $vh = [int]$vs.height; $vfr = [string]$vs.r_frame_rate
 $vdur = 0.0; if ($vs.duration) { $vdur = [double]$vs.duration } elseif ($probe.format.duration) { $vdur = [double]$probe.format.duration }
 if ($vdur -le 0) { throw '视频时长无效' }
-$aprobe = & $ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate,bits_per_raw_sample,bits_per_sample,channels -of json $Video 2>$null | Out-String | ConvertFrom-Json
-$acodec = ''; $asr = 0; $abits = 0
-if ($aprobe -and $aprobe.streams -and $aprobe.streams.Count -gt 0) { $as = $aprobe.streams[0]; $acodec = [string]$as.codec_name; try { $asr = [int]$as.sample_rate } catch {}; try { $abits = [int]$as.bits_per_raw_sample } catch {}; if ($abits -le 0) { try { $abits = [int]$as.bits_per_sample } catch {} } }
-$isHiRes = (($asr -ge 88200) -or ($abits -ge 24) -or ($acodec -match '^(flac|alac|pcm_|truehd|dts)'))
+# 严格 Hi-Res 判定：真无损 + PCM≥96k/24bit 或 DSD + 实测 >24k 频段有真实内容（拒绝低采样源升频/AAC 假冒）
+$isHiRes = $false
+$aprobeAll = & $ffprobe -v error -select_streams a -show_entries stream=index,codec_name,sample_rate,bits_per_raw_sample,bits_per_sample,channels -of json $Video 2>$null | Out-String | ConvertFrom-Json
+if ($aprobeAll -and $aprobeAll.streams) {
+    $ai = 0
+    foreach ($as in $aprobeAll.streams) {
+        $acodec = ([string]$as.codec_name).ToLowerInvariant(); $asr = 0; $abits = 0
+        try { $asr = [int]$as.sample_rate } catch {}
+        try { $abits = [int]$as.bits_per_raw_sample } catch {}
+        if ($abits -le 0) { try { $abits = [int]$as.bits_per_sample } catch {} }
+        $isDsd = ($acodec -match '^dsd_')
+        $isLossless = ($acodec -match '^(flac|alac|pcm_|wv|wavpack|ape|tta|tak|truehd|dts)') -or $isDsd
+        $fmtOk = (($isDsd -and $asr -ge 2822400) -or ($isLossless -and -not $isDsd -and $asr -ge 96000 -and $abits -ge 24))
+        if ($fmtOk) {
+            $hfMean = $null; $fullMean = $null
+            $eapPrev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try {
+                $vdAll = & $ffmpeg -hide_banner -nostats -i $Video -vn -map ('0:a:' + [string]$ai) -af 'volumedetect' -f null - 2>&1
+                foreach ($ln in $vdAll) { if ("$ln" -match 'mean_volume:\s+(-?[\d.]+)\s+dB') { $fullMean = [double]$matches[1] } }
+                $vdHf = & $ffmpeg -hide_banner -nostats -i $Video -vn -map ('0:a:' + [string]$ai) -af 'aresample=192000,highpass=f=24000:poles=2,highpass=f=24000:poles=2,volumedetect' -f null - 2>&1
+                foreach ($ln in $vdHf) { if ("$ln" -match 'mean_volume:\s+(-?[\d.]+)\s+dB') { $hfMean = [double]$matches[1] } }
+            } catch {} finally { $ErrorActionPreference = $eapPrev }
+            if ($null -ne $hfMean -and $null -ne $fullMean -and $hfMean -gt -85.0 -and (($hfMean - $fullMean) -gt -60.0)) { $isHiRes = $true; break }
+        }
+        $ai++
+    }
+}
 $isHdr = ([string]$vs.color_transfer -match 'smpte2084|arib-std-b67')
 $fpsNum = 0; if ($vfr -match '^(\d+(?:\.\d+)?)') { $fpsNum = [int][math]::Round([double]$Matches[1]) }
 $longSide = [math]::Max($vw, $vh); $shortSide = [math]::Min($vw, $vh)

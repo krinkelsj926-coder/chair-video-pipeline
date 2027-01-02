@@ -3,6 +3,11 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.11.2] - 2027-01-02
+
+### Fixed
+- 收紧封面 Hi-Res Audio 金标判定：仅当音轨为真无损编码（FLAC/ALAC/PCM 等）且 PCM 采样率≥96 kHz、位深≥24 bit（或 DSD≥2.8 MHz），并实测 24 kHz 以上频带有真实能量时才显示；AAC 等有损编码、低采样源升频伪高解析、CD 级 48k/24bit 与 44.1k FLAC 不再误亮金标。`chair_cover.ps1` 同时修复 PowerShell 严格错误模式下读取 ffmpeg 日志被误抛异常的问题。审计发现并修正 4 张误标 Hi-Res 的既有内嵌封面（3 部 AAC 96 kHz、1 部 FLAC 48 kHz/24 bit），仅替换内嵌封面，视频/音频流逐项校验未变。新增静态契约。
+
 ## [0.11.1] - 2027-01-02
 
 ### Fixed
