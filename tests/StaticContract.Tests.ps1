@@ -236,3 +236,18 @@ Describe '超分重复帧复用（阶段2）契约' {
         $script:ve2 | Should -Match '重复帧复用启用'
     }
 }
+
+Describe 'HoldSkip 前移（阶段2）契约' {
+    BeforeAll {
+        $script:ve3 = Get-Content -LiteralPath (Join-Path $script:repoRoot 've.ps1') -Raw -Encoding UTF8
+    }
+    It '补帧前预扫并分段跳过保持帧 RIFE 生成，且提供 NoHoldSkip 开关' {
+        $script:ve3 | Should -Match '\[switch\]\$NoHoldSkip'
+        $script:ve3 | Should -Match 'Get-ChairSourceHoldPairs'
+        $script:ve3 | Should -Match '\$preHoldScanned'
+        $script:ve3 | Should -Match '\$holdPairSet'
+        $script:ve3 | Should -Match 'kind=''hold'''
+        $script:ve3 | Should -Match 'holdSkipSavedOut'
+        $script:ve3 | Should -Match '复用 HoldSkip 预扫结果'
+    }
+}

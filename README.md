@@ -28,6 +28,7 @@
 - **整库挂机**：`auto_shortest_first.ps1` 独立于 GUI 按源时长从短到长处理，维护状态、日志、断点，失败自动重试；配合 queue watchdog 可在任务失败后冷却、缩小补帧块或重启，继续从断点跑。
 - **低占用 / 自动让路**：`-LowImpact` 降低 worker 优先级并在每块补帧后让出；检测到前台全屏或常见媒体播放器时自动暂停补帧，切走后继续，适合边看视频边后台跑。
 - **保持帧 / 硬切保护**：HoldFix 识别重复/一拍二/一拍三静帧并用前一源帧保持等时长节拍；CutFix 识别硬切并硬切区间统一保持切点前一源帧、避免跨切点补帧；处理后仍由完整帧数、时长、黑场校验把关。
+- **保持帧跳过补帧（HoldSkip 前移，阶段2）**：补帧前先预扫源侧重复/保持帧（SSIM≥0.998 且 YMAX/YAVG 双条件，避免静止背景上小物体运动误判），保持区间直接复制前一源帧、跳过对应 RIFE 生成，其余连续区间分段补帧；HoldFix 复用预扫结果再兜底。支持 `-NoHoldSkip` 关闭；meta/state 记录 `holdSkipSavedOut`。
 - **超分重复帧复用（阶段2）**：HoldFix/CutFix 复制出的重复输出帧只对代表帧做一次 Real-ESRGAN 超分，再复制到重复位置；E2E 合成测试 192 帧中仅 126 唯一帧需要超分（省 66 帧）。可用 `-NoSrDedup` 关闭；去重复用启用时本次自动关闭 pipe-overlap。
 - **画质与故障工具链**：体检（黑场、冻结、模糊、块效应、响度）、VFI 伪影雷达、自动局部修复（关键帧对齐局部重编码 deblur/deblock/denoise 等）、字幕检查/对齐、重复视频指纹扫描、1080p60/4K60 兼容副档、观感预览、封面更换与内嵌等。
 - **手机版批量**：`chair_mobile_parallel.py` 多 worker 从成品库批量生成手机版；`chair_mobile.ps1` 支持 HDR/HLG/10-bit 转 SDR、SAR 纠正和 `standard` / `lite` / `uhd` / `standard120` 四个档位。

@@ -6,6 +6,7 @@
 ## [0.14.0] - 2027-01-02
 
 ### Added
+- 阶段2省算力：补帧阶段新增 HoldSkip 前移。补帧前先预扫源侧保持帧（SSIM/YMAX/YAVG 双条件），保持区间直接复制前一源帧到输出，不再送 RIFE；其余连续区间分段调用 RIFE 并保持原有全局帧数/前瞻/黑帧重试逻辑，HoldFix 复用预扫结果。状态与 meta 记录 holdSkipSavedOut（跳过的 RIFE 生成帧数）；新增 `-NoHoldSkip` 关闭。合成 E2E（4 块、保持帧跨块）240 帧输出与旧路径逐帧像素 MAE≤0.21，保持帧 27 处/81 帧校验一致。
 - 阶段2省算力：超分阶段新增重复帧复用（Superres dedup）。HoldFix/CutFix 复制得到的重复输出帧只对代表帧做一次 Real-ESRGAN 超分，再把结果复制回所有重复帧；重复输出逐字节一致。新增 `-NoSrDedup` 关闭复用；meta/state 记录 srDedupTotal/srDedupUnique/srDedupSkipped。去重复用启用时本次临时关闭 pipe-overlap，避免补齐前开始编码；无重复时零额外开销。
 
 ## [0.13.1] - 2027-01-02

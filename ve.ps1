@@ -16,6 +16,7 @@ param(
     [ValidateRange(0,255)][double]$HoldMaxDiff = 12,
     [ValidateRange(0,255)][double]$HoldMaxAvgDiff = 2.0,
     [switch]$NoHoldFix,
+    [switch]$NoHoldSkip,
     [switch]$NoSrDedup,
     [switch]$Resume,
     [switch]$Allow4KInterpolate,
@@ -616,6 +617,48 @@ foreach ($file in $inputs) {
         Say ("  [interp] 未勾选补帧，跳过（保持 {0}fps 原帧率）" -f $TargetFps)
     }
     if (-not $NoInterp) {
+    function Get-ChairSourceHoldPairs {
+        param([string]$WorkDir,[string]$SrcFile,[int]$SrcFrames,[double]$MinSsim,[int]$MaxDiff,[double]$MaxAvgDiff)
+        $ssimLog = 'hold.ssim.log'; $diffLog = 'hold.diff.log'
+        $ssimPath = Join-Path (Join-Path $WorkDir 'w') $ssimLog
+        $diffPath = Join-Path (Join-Path $WorkDir 'w') $diffLog
+        foreach ($hp in @($ssimPath,$diffPath)) { Remove-Item -LiteralPath $hp -Force -ErrorAction SilentlyContinue }
+        $hs = 320
+        $chainGpu = '[0:v]hwdownload,format=nv12,scale=' + $hs + ':-2,split=4[a][b][c][d];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[c]trim=start_frame=1,setpts=PTS-STARTPTS,format=gray[gx];[d]setpts=PTS-STARTPTS,format=gray[gy];[x][y]ssim=stats_file=' + $ssimLog + '[s];[gx][gy]blend=all_mode=difference,signalstats,metadata=print:file=' + $diffLog + '[dout]'
+        $argsGpu = @('-y','-v','error','-hwaccel','cuda','-hwaccel_output_format','cuda','-i',$SrcFile,'-filter_complex',$chainGpu,'-map','[s]','-map','[dout]','-f','null','-')
+        Push-Location (Join-Path $WorkDir 'w')
+        try { $null = Invoke-Native -Exe $FFMPEG -ArgList $argsGpu -Label 'holdseq' } catch { } finally { Pop-Location }
+        $ok = (Test-Path -LiteralPath $ssimPath) -and (Test-Path -LiteralPath $diffPath) -and ((Get-Item -LiteralPath $ssimPath).Length -gt 16) -and ((Get-Item -LiteralPath $diffPath).Length -gt 16)
+        if (-not $ok) {
+            Say '  [holdfix] GPU 解码统计不可用，回退 CPU...'
+            foreach ($hp in @($ssimPath,$diffPath)) { Remove-Item -LiteralPath $hp -Force -ErrorAction SilentlyContinue }
+            $chainCpu = '[0:v]scale=' + $hs + ':-2,split=4[a][b][c][d];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[c]trim=start_frame=1,setpts=PTS-STARTPTS,format=gray[gx];[d]setpts=PTS-STARTPTS,format=gray[gy];[x][y]ssim=stats_file=' + $ssimLog + '[s];[gx][gy]blend=all_mode=difference,signalstats,metadata=print:file=' + $diffLog + '[dout]'
+            $argsCpu = @('-y','-v','error','-i',$SrcFile,'-filter_complex',$chainCpu,'-map','[s]','-map','[dout]','-f','null','-')
+            Push-Location (Join-Path $WorkDir 'w')
+            try { $null = Invoke-Native -Exe $FFMPEG -ArgList $argsCpu -Label 'holdseqcpu' } catch { } finally { Pop-Location }
+            $ok = (Test-Path -LiteralPath $ssimPath) -and (Test-Path -LiteralPath $diffPath) -and ((Get-Item -LiteralPath $ssimPath).Length -gt 16) -and ((Get-Item -LiteralPath $diffPath).Length -gt 16)
+        }
+        $pairs = @()
+        if ($ok) {
+            $sv = New-Object System.Collections.Generic.List[double]
+            foreach ($ln in [System.IO.File]::ReadLines($ssimPath)) { if ($ln -match 'All:([0-9.eE+\-]+)') { [void]$sv.Add([double]$Matches[1]) } }
+            $ymax = New-Object System.Collections.Generic.List[int]
+            $yavg = New-Object System.Collections.Generic.List[double]
+            foreach ($ln in [System.IO.File]::ReadLines($diffPath)) {
+                if ($ln -match 'YMAX=([0-9.eE+\-]+)') { [void]$ymax.Add([int][math]::Round([double]$Matches[1])) }
+                elseif ($ln -match 'YAVG=([0-9.eE+\-]+)') { [void]$yavg.Add([double]$Matches[1]) }
+            }
+            $holdPairLimit = [int]$SrcFrames - 1
+            if ($holdPairLimit -gt 0) {
+                while ($sv.Count -gt $holdPairLimit) { $sv.RemoveAt($sv.Count - 1) }
+                while ($ymax.Count -gt $holdPairLimit) { $ymax.RemoveAt($ymax.Count - 1) }
+                while ($yavg.Count -gt $holdPairLimit) { $yavg.RemoveAt($yavg.Count - 1) }
+            }
+            if ($sv.Count -gt 0 -and $ymax.Count -gt 0) { $pairs = @(Find-ChairHoldPairs -Ssim $sv.ToArray() -YMax $ymax.ToArray() -YAvg $yavg.ToArray() -MinSsim $MinSsim -MaxDiff $MaxDiff -MaxAvgDiff $MaxAvgDiff) }
+            Remove-Item -LiteralPath $ssimPath,$diffPath -Force -ErrorAction SilentlyContinue
+        } else { Say '  [holdfix] 统计日志缺失，跳过保持帧修复（不影响成片）' }
+        return $pairs
+    }
     # ---- stage: interpolate (chunked, resumable, self-healing) ----
     # 实测：4K 源用 60 帧做大块，RIFE 会大面积输出纯黑帧（1200 帧里 387 帧全黑），
     # 30 帧块则 0 黑帧。所以按分辨率收紧块大小，并在每块后抽检黑帧，超标就降块重跑。
@@ -673,6 +716,18 @@ foreach ($file in $inputs) {
     if (Test-Path -LiteralPath $outDir) { $outCount = @(Get-ChildItem -LiteralPath $outDir -Filter *.jpg).Count }
     $interpRound = 0
     $t0 = Get-Date
+    $preHoldScanned = $false
+    $preHoldPairs = @()
+    $holdPairSet = @{}
+    $holdSkipSavedOut = 0
+    $holdFlagPre = Join-Path $dir 'w\.holdfix_done_v1'
+    if (-not $NoHoldFix -and -not $NoHoldSkip -and -not (Test-Path -LiteralPath $holdFlagPre) -and $outCount -lt $target) {
+        Say ('  [holdskip] 源侧预扫重复/保持帧（SSIM>={0}, YMAX<={1}, YAVG<={2}）...' -f $HoldSsim, $HoldMaxDiff, $HoldMaxAvgDiff)
+        $preHoldPairs = @(Get-ChairSourceHoldPairs -WorkDir $dir -SrcFile $file.FullName -SrcFrames $frameCount -MinSsim $HoldSsim -MaxDiff $HoldMaxDiff -MaxAvgDiff $HoldMaxAvgDiff)
+        $preHoldScanned = $true
+        foreach ($hp in $preHoldPairs) { $holdPairSet[[int]$hp] = $true }
+        Say ('  [holdskip] 命中保持帧 {0} 处；补帧阶段直接复制源帧、跳过对应 RIFE 生成' -f $preHoldPairs.Count)
+    }
     while (($outCount -lt $target) -and ($interpRound -lt 4)) {
         $chunk = [int]$state.chunkSize
         if ($chunk -le 0) { $chunk = 30 }
@@ -733,7 +788,82 @@ foreach ($file in $inputs) {
             Say ("  [interp] 块 {0}/{1}  frames {2}..{3} 输入{4}帧 -> 生成{5}帧 保留{6}帧" -f ($ci+1), $totalChunks, ($s+1), ($inEnd+1), $inCount, $rifeN, $keep)
             $attemptStart = (Get-Date).AddSeconds(-2)
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            $r = Invoke-Native -Exe $RIFE -ArgList @('-i',$inDir,'-o',$oDir,'-n',"$rifeN",'-f','%08d.jpg','-q','95','-m',$RIFEM,'-g','0') -Label 'rife'
+            $rifeNOrig = $rifeN
+            $useHoldPlan = ($preHoldScanned -and ($preHoldPairs.Count -gt 0))
+            if ($useHoldPlan) {
+                $rCode = 0
+                $segments = @()
+                $curA = -1; $curB = -1
+                $pStart = $s + 1; $pEnd = if ($isTail) { $frameCount - 1 } else { $e + 1 }
+                for ($pp = $pStart; $pp -le $pEnd; $pp++) {
+                    if ($holdPairSet.ContainsKey($pp)) {
+                        if ($curA -ge 0) { $segments += @{ kind='rife'; a=$curA; b=$curB }; $curA = -1 }
+                        $cK = [int][math]::Floor($pp * $ratioEff + 0.5)
+                        $pK = [int][math]::Floor(($pp - 1) * $ratioEff + 0.5)
+                        $segments += @{ kind='hold'; frame=$pp; count=($cK - $pK) }
+                    } else {
+                        if ($curA -lt 0) { $curA = $pp }
+                        $curB = $pp
+                    }
+                }
+                if ($curA -ge 0) { $segments += @{ kind='rife'; a=$curA; b=$curB } }
+                if ($isTail) {
+                    $lastPK = [int][math]::Floor(($frameCount - 1) * $ratioEff + 0.5)
+                    if ($kEnd -gt $lastPK) { $segments += @{ kind='hold'; frame=$frameCount; count=($kEnd - $lastPK) } }
+                }
+                $outCursor = 0; $holdSegs = 0; $holdFramesChunk = 0; $rifeFramesChunk = 0; $subIdx = 0; $subFail = $false
+                foreach ($seg in $segments) {
+                    if ($seg.kind -eq 'hold') {
+                        $cnt = [int]$seg.count
+                        if ($cnt -le 0) { continue }
+                        $srcJ = Join-Path $framesDir ("f{0:D6}.jpg" -f [int]$seg.frame)
+                        if (-not (Test-JpegFile $srcJ)) { $subFail = $true; $rCode = 1; break }
+                        for ($h=0; $h -lt $cnt; $h++) {
+                            $outCursor++
+                            Copy-Item -LiteralPath $srcJ -Destination (Join-Path $oDir ("{0:D8}.jpg" -f $outCursor)) -Force
+                        }
+                        $holdSegs++; $holdFramesChunk += $cnt
+                    } else {
+                        $a = [int]$seg.a; $b = [int]$seg.b
+                        $subIdx++
+                        $subRoot = Join-Path $chunkDir ("sub{0:D2}" -f $subIdx)
+                        $subIn = Join-Path $subRoot 'in'; $subOut = Join-Path $subRoot 'out'
+                        New-Item -ItemType Directory -Path $subIn -Force | Out-Null
+                        New-Item -ItemType Directory -Path $subOut -Force | Out-Null
+                        $srcStart0 = $a - 1
+                        $isLastPairRun = ($b -ge ($frameCount - 1))
+                        $srcEnd0 = if ($isLastPairRun) { $frameCount - 1 } else { $b }
+                        $subInCount = $srcEnd0 - $srcStart0 + 1
+                        $kA0 = [int][math]::Floor(($a - 1) * $ratioEff + 0.5)
+                        $kB = [int][math]::Floor($b * $ratioEff + 0.5)
+                        $subKeep = $kB - $kA0
+                        if ($subKeep -lt 1) { $subKeep = 1 }
+                        if ($isLastPairRun) { $subRifeN = $subKeep } else { $subRifeN = [int][math]::Floor($subInCount * $ratioEff + 0.5); if ($subRifeN -lt $subKeep) { $subRifeN = $subKeep } }
+                        for ($ii = $srcStart0; $ii -le $srcEnd0; $ii++) {
+                            Copy-Item -LiteralPath $allFrames[$ii].FullName -Destination (Join-Path $subIn ("{0:D6}.jpg" -f ($ii - $srcStart0 + 1))) -Force
+                        }
+                        $rs = Invoke-Native -Exe $RIFE -ArgList @('-i',$subIn,'-o',$subOut,'-n',"$subRifeN",'-f','%08d.jpg','-q','95','-m',$RIFEM,'-g','0') -Label 'rife'
+                        if ($rs.Code -ne 0) { $subFail = $true; $rCode = $rs.Code; break }
+                        $subFiles = @(Get-ChildItem -LiteralPath $subOut -Filter *.jpg -ErrorAction SilentlyContinue | Sort-Object Name)
+                        if ($subFiles.Count -lt $subKeep) { $subFail = $true; $rCode = 1; Say ("  [holdskip] 子段 {0} 输出不足 {1}/{2}" -f $subIdx, $subFiles.Count, $subKeep); break }
+                        for ($cj = 0; $cj -lt $subKeep; $cj++) {
+                            $sf = $subFiles[$cj]
+                            if ($sf.Length -lt 256 -or ($sf.Length -lt 4096 -and -not (Test-JpegFile $sf.FullName))) { $subFail = $true; break }
+                            $outCursor++
+                            Copy-Item -LiteralPath $sf.FullName -Destination (Join-Path $oDir ("{0:D8}.jpg" -f $outCursor)) -Force
+                            $rifeFramesChunk++
+                        }
+                        if ($subFail) { $rCode = 1; break }
+                        Remove-Item -LiteralPath $subRoot -Recurse -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                $r = [pscustomobject]@{ Code = [int]$rCode }
+                $holdSkipSavedOut += $holdFramesChunk
+                $rifeN = $keep
+                Say ("  [holdskip] 块 {0}：保持 {1} 段/{2} 帧直接复制跳过 RIFE（原需生成 {3} 帧，保留 {4} 帧）" -f ($ci+1), $holdSegs, $holdFramesChunk, $rifeNOrig, $keep)
+            } else {
+                $r = Invoke-Native -Exe $RIFE -ArgList @('-i',$inDir,'-o',$oDir,'-n',"$rifeN",'-f','%08d.jpg','-q','95','-m',$RIFEM,'-g','0') -Label 'rife'
+            }
             $sw.Stop()
             $oFilesGot = @(Get-ChildItem -LiteralPath $oDir -Filter *.jpg -ErrorAction SilentlyContinue)
             $badGot = 0
@@ -966,6 +1096,11 @@ foreach ($file in $inputs) {
         Say "  [interp] 已完成 $outCount 帧，跳过"
         if ($state.stage -eq 'interpolate') { $state.stage = 'encode'; Save-State $statePath $state }
     }
+    if ($holdSkipSavedOut -gt 0) {
+        $state | Add-Member -NotePropertyName holdSkipSavedOut -NotePropertyValue ([int]$holdSkipSavedOut) -Force
+        Say ("  [holdskip] 补帧阶段直接跳过 RIFE 生成 {0} 帧" -f $holdSkipSavedOut)
+        Save-State $statePath $state
+    }
 
     # ---- stage: cutfix (hard cut ghosting removal) ----
     # 判据：SSIM（结构相似度）。PSNR 对整体亮度变化极度敏感 —— 11月20日 舞台灯光变强被误判 10 处，
@@ -1059,54 +1194,12 @@ foreach ($file in $inputs) {
     $holdFlagV1 = Join-Path $dir "w\.holdfix_done_v1"
     if (-not $NoHoldFix) {
         if (-not (Test-Path -LiteralPath $holdFlagV1)) {
-            Say ("  [holdfix] 扫描重复/保持帧（SSIM>={0}, YMAX<={1}）..." -f $HoldSsim, $HoldMaxDiff)
-            $holdSsimLog = "hold.ssim.log"
-            $holdDiffLog = "hold.diff.log"
-            $holdSsimPath = Join-Path (Join-Path $dir "w") $holdSsimLog
-            $holdDiffPath = Join-Path (Join-Path $dir "w") $holdDiffLog
-            foreach ($hp in @($holdSsimPath, $holdDiffPath)) { Remove-Item -LiteralPath $hp -Force -ErrorAction SilentlyContinue }
-            $holdScale = 320
-            $holdChainGpu = '[0:v]hwdownload,format=nv12,scale=' + $holdScale + ':-2,split=4[a][b][c][d];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[c]trim=start_frame=1,setpts=PTS-STARTPTS,format=gray[gx];[d]setpts=PTS-STARTPTS,format=gray[gy];[x][y]ssim=stats_file=' + $holdSsimLog + '[s];[gx][gy]blend=all_mode=difference,signalstats,metadata=print:file=' + $holdDiffLog + '[dout]'
-            $holdArgsGpu = @('-y','-v','error','-hwaccel','cuda','-hwaccel_output_format','cuda','-i',$file.FullName,'-filter_complex',$holdChainGpu,'-map','[s]','-map','[dout]','-f','null','-')
-            Push-Location (Join-Path $dir "w")
-            try { $null = Invoke-Native -Exe $FFMPEG -ArgList $holdArgsGpu -Label "holdseq" } catch { } finally { Pop-Location }
-            $holdLogOk = (Test-Path -LiteralPath $holdSsimPath) -and (Test-Path -LiteralPath $holdDiffPath) -and ((Get-Item -LiteralPath $holdSsimPath).Length -gt 16) -and ((Get-Item -LiteralPath $holdDiffPath).Length -gt 16)
-            if (-not $holdLogOk) {
-                Say "  [holdfix] GPU 解码统计不可用，回退 CPU..."
-                foreach ($hp in @($holdSsimPath, $holdDiffPath)) { Remove-Item -LiteralPath $hp -Force -ErrorAction SilentlyContinue }
-                $holdChainCpu = '[0:v]scale=' + $holdScale + ':-2,split=4[a][b][c][d];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[c]trim=start_frame=1,setpts=PTS-STARTPTS,format=gray[gx];[d]setpts=PTS-STARTPTS,format=gray[gy];[x][y]ssim=stats_file=' + $holdSsimLog + '[s];[gx][gy]blend=all_mode=difference,signalstats,metadata=print:file=' + $holdDiffLog + '[dout]'
-                $holdArgsCpu = @('-y','-v','error','-i',$file.FullName,'-filter_complex',$holdChainCpu,'-map','[s]','-map','[dout]','-f','null','-')
-                Push-Location (Join-Path $dir "w")
-                try { $null = Invoke-Native -Exe $FFMPEG -ArgList $holdArgsCpu -Label "holdseqcpu" } catch { } finally { Pop-Location }
-                $holdLogOk = (Test-Path -LiteralPath $holdSsimPath) -and (Test-Path -LiteralPath $holdDiffPath) -and ((Get-Item -LiteralPath $holdSsimPath).Length -gt 16) -and ((Get-Item -LiteralPath $holdDiffPath).Length -gt 16)
-            }
-            $holdPairs = @()
-            $holdsFixed = 0; $holdsMissing = 0
-            if ($holdLogOk) {
-                $holdSsimVals = New-Object System.Collections.Generic.List[double]
-                foreach ($ln in [System.IO.File]::ReadLines($holdSsimPath)) {
-                    if ($ln -match 'All:([0-9.eE+\-]+)') { [void]$holdSsimVals.Add([double]$Matches[1]) }
-                }
-                $holdYMax = New-Object System.Collections.Generic.List[int]
-                $holdYAvg = New-Object System.Collections.Generic.List[double]
-                foreach ($ln in [System.IO.File]::ReadLines($holdDiffPath)) {
-                    if ($ln -match 'YMAX=([0-9.eE+\-]+)') { [void]$holdYMax.Add([int][math]::Round([double]$Matches[1])) }
-                    elseif ($ln -match 'YAVG=([0-9.eE+\-]+)') { [void]$holdYAvg.Add([double]$Matches[1]) }
-                }
-                # ffmpeg 的 ssim/blend 在输入长度不齐时会在尾部重复最后一帧，最后一条不能当作相邻帧对；
-                # 同时源帧 N 只有 N-1 个相邻对，按 srcFrames-1 截断防止把尾帧自比对误计为保持帧。
-                $holdPairLimit = [int]$state.srcFrames - 1
-                if ($holdPairLimit -gt 0) {
-                    while ($holdSsimVals.Count -gt $holdPairLimit) { $holdSsimVals.RemoveAt($holdSsimVals.Count - 1) }
-                    while ($holdYMax.Count -gt $holdPairLimit) { $holdYMax.RemoveAt($holdYMax.Count - 1) }
-                    while ($holdYAvg.Count -gt $holdPairLimit) { $holdYAvg.RemoveAt($holdYAvg.Count - 1) }
-                }
-                if ($holdSsimVals.Count -gt 0 -and $holdYMax.Count -gt 0) {
-                    $holdPairs = @(Find-ChairHoldPairs -Ssim $holdSsimVals.ToArray() -YMax $holdYMax.ToArray() -YAvg $holdYAvg.ToArray() -MinSsim $HoldSsim -MaxDiff $HoldMaxDiff -MaxAvgDiff $HoldMaxAvgDiff)
-                }
-                Remove-Item -LiteralPath $holdSsimPath, $holdDiffPath -Force -ErrorAction SilentlyContinue
+            if ($preHoldScanned) {
+                $holdPairs = @($preHoldPairs)
+                Say ("  [holdfix] 复用 HoldSkip 预扫结果：保持帧 {0} 处" -f $holdPairs.Count)
             } else {
-                Say "  [holdfix] 统计日志缺失，跳过保持帧修复（不影响成片）"
+                Say ("  [holdfix] 扫描重复/保持帧（SSIM>={0}, YMAX<={1}）..." -f $HoldSsim, $HoldMaxDiff)
+                $holdPairs = @(Get-ChairSourceHoldPairs -WorkDir $dir -SrcFile $file.FullName -SrcFrames ([int]$state.srcFrames) -MinSsim $HoldSsim -MaxDiff $HoldMaxDiff -MaxAvgDiff $HoldMaxAvgDiff)
             }
             $holdDetected = $holdPairs.Count
             Say ("  [holdfix] 命中保持帧 {0} 处 (SSIM>={1}, YMAX<={2})" -f $holdDetected, $HoldSsim, $HoldMaxDiff)
@@ -1786,9 +1879,9 @@ foreach ($file in $inputs) {
             outputFile = [IO.Path]::GetFileName($deliverPath)
             video = [ordered]@{ codec=$outCodec; width=$outW; height=$outH; fps=$vr; frames=$vf; duration=[math]::Round($vd,3); sizeMB=[math]::Round($outLen/1MB,2); bitrateMbps=$outMbps; sar=$vSarOut }
             audio = [ordered]@{ present=($ad -gt 0); duration=[math]::Round($ad,3); codec='AAC'; bitrate='256k' }
-            quality = [ordered]@{ blackSegments=$black; verify='passed'; holdsDetected=([int]$state.holdsDetected); holdsFixed=([int]$state.holdsFixed); srDedupTotal=([int]$state.srDedupTotal); srDedupUnique=([int]$state.srDedupUnique); srDedupSkipped=([int]$state.srDedupSkipped) }
+            quality = [ordered]@{ blackSegments=$black; verify='passed'; holdsDetected=([int]$state.holdsDetected); holdsFixed=([int]$state.holdsFixed); srDedupTotal=([int]$state.srDedupTotal); srDedupUnique=([int]$state.srDedupUnique); srDedupSkipped=([int]$state.srDedupSkipped); holdSkipSavedOut=([int]$state.holdSkipSavedOut) }
             source = [ordered]@{ path=$file.FullName; sizeMB=[math]::Round($srcSize/1MB,2); frames=$frameCount; srcFps=$srcFps; srcVideoDur=[math]::Round($srcVideoDur,3); videoStartOffsetSec=[math]::Round([double]$videoStartOffset,6) }
-            params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize; holdFix=(-not $NoHoldFix); holdSsim=$HoldSsim; holdMaxDiff=$HoldMaxDiff; holdMaxAvgDiff=$HoldMaxAvgDiff; srDedup=(-not $NoSrDedup) }
+            params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize; holdFix=(-not $NoHoldFix); holdSsim=$HoldSsim; holdMaxDiff=$HoldMaxDiff; holdMaxAvgDiff=$HoldMaxAvgDiff; holdSkip=(-not $NoHoldSkip); srDedup=(-not $NoSrDedup) }
             timing = [ordered]@{ totalSec=[int]((Get-Date) - $tFile).TotalSeconds; interpSec=[int]$secInterp; superresSec=[int]$secSr; encodeSec=[int]$secEncode }
             tags = @('chair','video','4k120')
         }
