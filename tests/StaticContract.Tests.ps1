@@ -301,3 +301,14 @@ Describe 'Resolve 可选自动化与按镜头 LUT 应用契约' {
         $script:saps | Should -Match 'chair_shot_apply\.py'
     }
 }
+
+Describe '片尾无损裁切工具契约' {
+    It 'chair_trim_tail.ps1 存在并声明 schema/备份' {
+        $p = Join-Path $script:repoRoot 'chair_trim_tail.ps1'
+        (Test-Path -LiteralPath $p) | Should -BeTrue
+        $s = Get-Content -LiteralPath $p -Raw -Encoding UTF8
+        $s | Should -Match "chair\.trim_tail\.v1"
+        $s | Should -Match 'trimTail'
+        $s | Should -Match 'BackupDir'
+    }
+}
