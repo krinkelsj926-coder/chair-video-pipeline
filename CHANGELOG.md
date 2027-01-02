@@ -3,6 +3,16 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.15.0] - 2027-01-02
+
+### Added
+- 成片双检门禁接入 `ve.ps1`：verify 通过后自动调用 `chair_delivery_qc.py` 做源素材基线与成片对照（时长/帧数/画幅/音画漂移/亮度/高光剪切/饱和/清晰度/内容相关性/响度真峰），生成 `quality_gate/` 报告；FAIL 阻断交付并记录 Stage=qc，WARN/PASS 继续；新增 `-NoDeliveryQc` 关闭，meta/params 记录 `deliveryQc*`。
+- 多音轨保留：`ve.ps1` 默认把源中除主轨外的额外音轨转 AAC（320k/48k，>2ch 用 384k）作为非默认轨与主轨一起封装，保留 language/title 标签，主轨保持默认；新增 `-NoExtraAudio` 关闭，meta.audio 记录 trackCount/extraPreserved/tracks。
+- 新增独立工具 `chair_audio_tracks.ps1`（schema `chair.audio_tracks.v1`）：为已有成片从源视频补回额外音轨（主轨 AAC 流复制，额外轨 AAC 320k/48k 非默认，保留内嵌封面），默认输出 `<base>_multitrack.mp4`。
+
+### Fixed
+- 修复任务名含方括号 `[...]` 时 `Push-Location` 与短路径 junction 目标被 PowerShell 当作通配符导致 holdfix/superres 失败的问题：相关调用改用 `-LiteralPath`，junction 目标使用 `[WildcardPattern]::Escape`。
+
 ## [0.14.0] - 2027-01-02
 
 ### Added

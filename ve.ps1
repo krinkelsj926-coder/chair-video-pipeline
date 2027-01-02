@@ -18,6 +18,8 @@ param(
     [switch]$NoHoldFix,
     [switch]$NoHoldSkip,
     [switch]$NoSrDedup,
+    [switch]$NoDeliveryQc,
+    [switch]$NoExtraAudio,
     [switch]$Resume,
     [switch]$Allow4KInterpolate,
     [int]$PreWidth = 0,
@@ -319,7 +321,7 @@ foreach ($file in $inputs) {
     if ([string]$vs.sample_aspect_ratio -match '^(\d+):(\d+)$' -and [int]$Matches[1] -gt 0 -and [int]$Matches[2] -gt 0) { $srcSar = ("{0}/{1}" -f [int]$Matches[1], [int]$Matches[2]) }
     $srcHasAudio = $false; $srcAudioSel = 0; $srcAudioCount = 0
     try {
-        $pa = & $FFPROBE -v error -select_streams a -show_entries stream=index,codec_name,duration,start_time:stream_disposition=default -of json $file.FullName 2>$null | ConvertFrom-Json
+        $pa = & $FFPROBE -v error -select_streams a -show_entries stream=index,codec_name,duration,start_time,channels,sample_rate:stream_tags=language,title:stream_disposition=default -of json $file.FullName 2>$null | ConvertFrom-Json
         $aStreams = @($pa.streams)
         $srcAudioCount = $aStreams.Count
         if ($srcAudioCount -gt 0) {
@@ -626,7 +628,7 @@ foreach ($file in $inputs) {
         $hs = 320
         $chainGpu = '[0:v]hwdownload,format=nv12,scale=' + $hs + ':-2,split=4[a][b][c][d];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[c]trim=start_frame=1,setpts=PTS-STARTPTS,format=gray[gx];[d]setpts=PTS-STARTPTS,format=gray[gy];[x][y]ssim=stats_file=' + $ssimLog + '[s];[gx][gy]blend=all_mode=difference,signalstats,metadata=print:file=' + $diffLog + '[dout]'
         $argsGpu = @('-y','-v','error','-hwaccel','cuda','-hwaccel_output_format','cuda','-i',$SrcFile,'-filter_complex',$chainGpu,'-map','[s]','-map','[dout]','-f','null','-')
-        Push-Location (Join-Path $WorkDir 'w')
+        Push-Location -LiteralPath (Join-Path $WorkDir 'w')
         try { $null = Invoke-Native -Exe $FFMPEG -ArgList $argsGpu -Label 'holdseq' } catch { } finally { Pop-Location }
         $ok = (Test-Path -LiteralPath $ssimPath) -and (Test-Path -LiteralPath $diffPath) -and ((Get-Item -LiteralPath $ssimPath).Length -gt 16) -and ((Get-Item -LiteralPath $diffPath).Length -gt 16)
         if (-not $ok) {
@@ -634,7 +636,7 @@ foreach ($file in $inputs) {
             foreach ($hp in @($ssimPath,$diffPath)) { Remove-Item -LiteralPath $hp -Force -ErrorAction SilentlyContinue }
             $chainCpu = '[0:v]scale=' + $hs + ':-2,split=4[a][b][c][d];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[c]trim=start_frame=1,setpts=PTS-STARTPTS,format=gray[gx];[d]setpts=PTS-STARTPTS,format=gray[gy];[x][y]ssim=stats_file=' + $ssimLog + '[s];[gx][gy]blend=all_mode=difference,signalstats,metadata=print:file=' + $diffLog + '[dout]'
             $argsCpu = @('-y','-v','error','-i',$SrcFile,'-filter_complex',$chainCpu,'-map','[s]','-map','[dout]','-f','null','-')
-            Push-Location (Join-Path $WorkDir 'w')
+            Push-Location -LiteralPath (Join-Path $WorkDir 'w')
             try { $null = Invoke-Native -Exe $FFMPEG -ArgList $argsCpu -Label 'holdseqcpu' } catch { } finally { Pop-Location }
             $ok = (Test-Path -LiteralPath $ssimPath) -and (Test-Path -LiteralPath $diffPath) -and ((Get-Item -LiteralPath $ssimPath).Length -gt 16) -and ((Get-Item -LiteralPath $diffPath).Length -gt 16)
         }
@@ -1116,7 +1118,7 @@ foreach ($file in $inputs) {
         Remove-Item -LiteralPath $ssimLog -Force -ErrorAction SilentlyContinue
         $ssimChain = '[0:v]hwdownload,format=nv12,scale=480:-2,split[a][b];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[x][y]ssim=stats_file=ssim.log'
         $ssimArgs = @('-y','-v','error','-hwaccel','cuda','-hwaccel_output_format','cuda','-i',$file.FullName,'-filter_complex',$ssimChain,'-f','null','-')
-        Push-Location (Join-Path $dir "w")
+        Push-Location -LiteralPath (Join-Path $dir "w")
         try {
             $null = Invoke-Native -Exe $FFMPEG -ArgList $ssimArgs -Label 'ssimseq'
         } finally {
@@ -1127,7 +1129,7 @@ foreach ($file in $inputs) {
             Say "  [cutfix] GPU 解码不可用，回退 CPU..."
             $ssimChainCpu = '[0:v]scale=480:-2,split[a][b];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[x][y]ssim=stats_file=ssim.log'
             $ssimArgsCpu = @('-y','-v','error','-i',$file.FullName,'-filter_complex',$ssimChainCpu,'-f','null','-')
-            Push-Location (Join-Path $dir "w")
+            Push-Location -LiteralPath (Join-Path $dir "w")
             try {
                 $null = Invoke-Native -Exe $FFMPEG -ArgList $ssimArgsCpu -Label 'ssimseqcpu'
             } finally {
@@ -1324,8 +1326,8 @@ foreach ($file in $inputs) {
             $srLinkOk = $false
             try {
                 New-Item -ItemType Directory -Path $srLinkRoot -Force -ErrorAction Stop | Out-Null
-                New-Item -ItemType Junction -Path $srLinkIn -Target $srRunInput -ErrorAction Stop | Out-Null
-                New-Item -ItemType Junction -Path $srLinkOut -Target $srDir -ErrorAction Stop | Out-Null
+                New-Item -ItemType Junction -Path $srLinkIn -Target ([WildcardPattern]::Escape([string]$srRunInput)) -ErrorAction Stop | Out-Null
+                New-Item -ItemType Junction -Path $srLinkOut -Target ([WildcardPattern]::Escape([string]$srDir)) -ErrorAction Stop | Out-Null
                 $srEsrIn = $srLinkIn; $srEsrOut = $srLinkOut; $srLinkOk = $true
                 Say '  [superres] 使用短 ASCII 路径联接调用 Real-ESRGAN（规避 emoji/超长路径写入崩溃）'
             } catch {
@@ -1697,6 +1699,56 @@ foreach ($file in $inputs) {
         } else { Say "  [encode] 警告: 二次封装失败，成片无音轨" }
     }
 
+    # ---- 多音轨：主音轨沿用已处理 AAC；源中其余音轨以 AAC 320k 保留为额外轨道（默认仅第一轨为默认轨） ----
+    $extraAudioIndices = @()
+    $extraAudioPreserved = $false
+    $audioTrackSummary = @()
+    if ($srcHasAudio) {
+        $priStream = $aStreams[$srcAudioSel]
+        $priLang = ''; $priTitle = ''
+        try { if ($priStream.tags -and $priStream.tags.language) { $priLang = [string]$priStream.tags.language } } catch { }
+        try { if ($priStream.tags -and $priStream.tags.title) { $priTitle = [string]$priStream.tags.title } } catch { }
+        $audioTrackSummary += [pscustomobject]@{ index=0; role='primary'; sourceStreamId=[int]$srcAudioSel; codec='aac'; bitrate='256k'; channels=([int]$priStream.channels); language=$priLang; title=$priTitle }
+    }
+    if (-not $NoExtraAudio -and $srcAudioCount -gt 1) {
+        for ($ai = 0; $ai -lt $srcAudioCount; $ai++) { if ($ai -ne $srcAudioSel) { $extraAudioIndices += $ai } }
+    }
+    if ($extraAudioIndices.Count -gt 0 -and $hasAudio -and (Test-Path -LiteralPath $finalOut)) {
+        $tracksTmp = Join-Path $dir 'w\mux_audio_tracks.mp4'
+        $tArgs = @('-y','-v','error','-i',$finalOut,'-i',$file.FullName,'-map','0:v:0','-map','0:a:0')
+        $pri = $audioTrackSummary[0]
+        if ($pri.language) { $tArgs += @('-metadata:s:a:0',('language=' + $pri.language)) }
+        if ($pri.title) { $tArgs += @('-metadata:s:a:0',('title=' + $pri.title)) }
+        $tArgs += @('-disposition:a:0','default','-c:v','copy','-c:a:0','copy')
+        $outA = 1
+        foreach ($ai in $extraAudioIndices) {
+            $xs = $aStreams[$ai]
+            $xch = 2; try { $xch = [int]$xs.channels } catch { }
+            $xbr = if ($xch -gt 2) { '384k' } else { '320k' }
+            $tArgs += @('-map',('1:a:' + $ai),('-c:a:' + $outA),'aac',('-b:a:' + $outA),$xbr,('-ar:a:' + $outA),'48000',('-disposition:a:' + $outA),'0')
+            $xlang = ''; $xtitle = ''
+            try { if ($xs.tags -and $xs.tags.language) { $xlang = [string]$xs.tags.language } } catch { }
+            try { if ($xs.tags -and $xs.tags.title) { $xtitle = [string]$xs.tags.title } } catch { }
+            if ($xlang) { $tArgs += @(('-metadata:s:a:' + $outA),('language=' + $xlang)) }
+            if ($xtitle) { $tArgs += @(('-metadata:s:a:' + $outA),('title=' + $xtitle)) }
+            $audioTrackSummary += [pscustomobject]@{ index=$outA; role='extra'; sourceStreamId=[int]$ai; codec='aac'; bitrate=$xbr; channels=$xch; language=$xlang; title=$xtitle }
+            $outA++
+        }
+        $tArgs += $trimArg + @('-movflags','+faststart',$tracksTmp)
+        & $FFMPEG @tArgs 2>$null | Out-Null
+        $tChk = $null
+        try { $tChk = & $FFPROBE -v error -select_streams a -show_entries stream=index -of json $tracksTmp 2>$null | ConvertFrom-Json } catch { }
+        $tCnt = 0; if ($tChk -and $tChk.streams) { $tCnt = @($tChk.streams).Count }
+        if ((Test-Path -LiteralPath $tracksTmp) -and ((Get-Item -LiteralPath $tracksTmp).Length -gt 1024) -and $tCnt -ge (1 + $extraAudioIndices.Count)) {
+            Move-Item -LiteralPath $tracksTmp -Destination $finalOut -Force
+            $extraAudioPreserved = $true
+            Say ("  [audio] 多音轨封装：主轨 AAC + 额外保留 {0} 轨（AAC 320k/384k，非默认轨）" -f $extraAudioIndices.Count)
+        } else {
+            Remove-Item -LiteralPath $tracksTmp -Force -ErrorAction SilentlyContinue
+            Say '  [audio] 警告: 额外音轨封装失败，保留单主音轨成片'
+        }
+    }
+
     # ---- stage: verify ----
     $vf = 0; $vr = '?'; $vrAvg = ''; $vd = 0.0; $ad = 0.0; $black = 0; $formatDur = 0.0; $vSarOut = ''; $outW = 0; $outH = 0; $outCodec = ''
     if (Test-Path -LiteralPath $finalOut) {
@@ -1788,6 +1840,45 @@ foreach ($file in $inputs) {
         $report += [pscustomobject]@{ File=$base; Status='FAIL'; Stage='verify'; Note=$verr; Frames=$vf; Fps=$vr; VideoDur=[math]::Round($vd,3); AudioDur=[math]::Round($ad,3); BlackSeg=$black; Output=$finalOut }
         continue
     }
+    # ---- 成片双检门禁（源素材基线 vs 成片，仅硬失败阻断；-NoDeliveryQc 可关闭） ----
+    $qcVerdict = ''; $qcFlags = 0; $qcHot = 0; $qcReportPath = ''
+    if (-not $NoDeliveryQc) {
+        try {
+            $qcScript = Join-Path $PSScriptRoot 'chair_delivery_qc.py'
+            $qcPy = Join-Path $ChairRoot 'tools\asr\venv\Scripts\python.exe'
+            if (-not (Test-Path -LiteralPath $qcPy)) { $qcPy = 'python' }
+            if (Test-Path -LiteralPath $qcScript) {
+                $qcDir = Join-Path $dir 'quality_gate'
+                $qcArgs = @($qcScript,'--source',$file.FullName,'--final',$finalOut,'--out-dir',$qcDir,'--ffmpeg',$FFMPEG,'--ffprobe',$FFPROBE,'--samples','12','--json')
+                $oldEnc = [Console]::OutputEncoding
+                $oldEap = $ErrorActionPreference
+                $qcText = ''; $qcCode = 1
+                try {
+                    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+                    $ErrorActionPreference = 'Continue'
+                    $qcText = & $qcPy @qcArgs 2>$null | Out-String
+                    $qcCode = $LASTEXITCODE
+                } finally {
+                    try { [Console]::OutputEncoding = $oldEnc } catch { }
+                    $ErrorActionPreference = $oldEap
+                }
+                $qcObj = $null
+                if ($qcCode -eq 0 -and $qcText) { try { $qcObj = $qcText | ConvertFrom-Json } catch { $qcObj = $null } }
+                if ($qcObj -and [string]$qcObj.schema -eq 'chair.delivery_qc.v1') {
+                    $qcVerdict = [string]$qcObj.verdict; $qcFlags = @($qcObj.flags).Count; $qcHot = @($qcObj.hot_samples).Count; $qcReportPath = [string]$qcObj.report
+                    Say ("  [delivery-qc] {0}: flags={1}, hot={2}, report={3}" -f $qcVerdict, $qcFlags, $qcHot, $qcReportPath)
+                    if ($qcVerdict -eq 'FAIL') {
+                        foreach ($hf in @($qcObj.hard_failures)) { Say ("  [delivery-qc] FAIL " + [string]$hf.code + ': ' + [string]$hf.message) }
+                        if (Test-Path -LiteralPath $finalOut) { Remove-Item -LiteralPath $finalOut -Force -EA SilentlyContinue }
+                        $state.stage = 'encode'; $state.lastUpdate = (Now); Save-State $statePath $state
+                        $report += [pscustomobject]@{ File=$base; Status='FAIL'; Stage='qc'; Note=('delivery_qc FAIL flags=' + $qcFlags); Frames=$vf; Fps=$vr; VideoDur=[math]::Round($vd,3); AudioDur=[math]::Round($ad,3); BlackSeg=$black; Output=$finalOut; WorkDir=$dir }
+                        continue
+                    }
+                } else { $qcVerdict = 'ERROR'; Say '  [delivery-qc] 双检执行失败或输出无法解析（不阻断交付，报告见工作目录）' }
+            }
+        } catch { $qcVerdict = 'ERROR'; Say ('  [delivery-qc] 异常（不阻断）: ' + $_.Exception.Message) }
+    }
+
     # ---- 自动封面 / 软字幕导出（失败不影响成片；先在工作目录完成，再统一交付） ----
     try {
         $coverScript = Join-Path $PSScriptRoot 'chair_cover.ps1'
@@ -1878,10 +1969,10 @@ foreach ($file in $inputs) {
             output = $deliverPath
             outputFile = [IO.Path]::GetFileName($deliverPath)
             video = [ordered]@{ codec=$outCodec; width=$outW; height=$outH; fps=$vr; frames=$vf; duration=[math]::Round($vd,3); sizeMB=[math]::Round($outLen/1MB,2); bitrateMbps=$outMbps; sar=$vSarOut }
-            audio = [ordered]@{ present=($ad -gt 0); duration=[math]::Round($ad,3); codec='AAC'; bitrate='256k' }
-            quality = [ordered]@{ blackSegments=$black; verify='passed'; holdsDetected=([int]$state.holdsDetected); holdsFixed=([int]$state.holdsFixed); srDedupTotal=([int]$state.srDedupTotal); srDedupUnique=([int]$state.srDedupUnique); srDedupSkipped=([int]$state.srDedupSkipped); holdSkipSavedOut=([int]$state.holdSkipSavedOut) }
+            audio = [ordered]@{ present=($ad -gt 0); duration=[math]::Round($ad,3); codec='AAC'; bitrate='256k'; trackCount=@($audioTrackSummary).Count; extraPreserved=$extraAudioPreserved; tracks=@($audioTrackSummary) }
+            quality = [ordered]@{ blackSegments=$black; verify='passed'; holdsDetected=([int]$state.holdsDetected); holdsFixed=([int]$state.holdsFixed); srDedupTotal=([int]$state.srDedupTotal); srDedupUnique=([int]$state.srDedupUnique); srDedupSkipped=([int]$state.srDedupSkipped); holdSkipSavedOut=([int]$state.holdSkipSavedOut); deliveryQc=$qcVerdict; deliveryQcFlags=$qcFlags; deliveryQcHot=$qcHot; deliveryQcReport=$qcReportPath }
             source = [ordered]@{ path=$file.FullName; sizeMB=[math]::Round($srcSize/1MB,2); frames=$frameCount; srcFps=$srcFps; srcVideoDur=[math]::Round($srcVideoDur,3); videoStartOffsetSec=[math]::Round([double]$videoStartOffset,6) }
-            params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize; holdFix=(-not $NoHoldFix); holdSsim=$HoldSsim; holdMaxDiff=$HoldMaxDiff; holdMaxAvgDiff=$HoldMaxAvgDiff; holdSkip=(-not $NoHoldSkip); srDedup=(-not $NoSrDedup) }
+            params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize; holdFix=(-not $NoHoldFix); holdSsim=$HoldSsim; holdMaxDiff=$HoldMaxDiff; holdMaxAvgDiff=$HoldMaxAvgDiff; holdSkip=(-not $NoHoldSkip); srDedup=(-not $NoSrDedup); deliveryQc=(-not $NoDeliveryQc); extraAudio=(-not $NoExtraAudio) }
             timing = [ordered]@{ totalSec=[int]((Get-Date) - $tFile).TotalSeconds; interpSec=[int]$secInterp; superresSec=[int]$secSr; encodeSec=[int]$secEncode }
             tags = @('chair','video','4k120')
         }
@@ -1943,6 +2034,7 @@ if ($failList.Count -gt 0) {
         elseif ($f.Stage -eq 'space') { $lines += "  建议：清理目标盘空间，或用 -OutRoot 换到空间更大的盘。" }
         elseif ($f.Stage -eq 'input') { $lines += "  建议：检查输入路径是否存在。" }
         elseif ($f.Stage -eq 'verify') { $lines += "  建议：成片已保留但帧数不符；中间帧也保留，可重跑或检查编码日志。" }
+        elseif ($f.Stage -eq 'qc') { $lines += "  建议：查看工作目录 quality_gate 下的 delivery_report.md，修正源/成片不一致后重跑。" }
         elseif ($f.Stage -eq 'deliver') { $lines += "  建议：检查交付目录（成片目录/元数据目录）空间与写权限；成片仍保留在工作目录，-Resume 可直接重试交付。" }
         else { $lines += "  建议：加 -Resume 重跑。" }
     }

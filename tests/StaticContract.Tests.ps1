@@ -251,3 +251,30 @@ Describe 'HoldSkip 前移（阶段2）契约' {
         $script:ve3 | Should -Match '复用 HoldSkip 预扫结果'
     }
 }
+
+Describe '多音轨、双检门禁与方括号路径契约' {
+    BeforeAll {
+        $script:ve4 = Get-Content -LiteralPath (Join-Path $script:repoRoot 've.ps1') -Raw -Encoding UTF8
+        $script:at = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_audio_tracks.ps1') -Raw -Encoding UTF8
+    }
+    It '方括号任务路径使用 LiteralPath 与通配符转义' {
+        $script:ve4 | Should -Match 'Push-Location -LiteralPath \(Join-Path'
+        $script:ve4 | Should -Match 'New-Item -ItemType Junction -Path \$srLinkIn -Target \(\[WildcardPattern\]::Escape'
+        $script:ve4 | Should -Match 'New-Item -ItemType Junction -Path \$srLinkOut -Target \(\[WildcardPattern\]::Escape'
+    }
+    It '交付双检门禁与跳过开关契约' {
+        $script:ve4 | Should -Match '\[switch\]\$NoDeliveryQc'
+        $script:ve4 | Should -Match 'chair_delivery_qc\.py'
+        $script:ve4 | Should -Match "quality_gate"
+        $script:ve4 | Should -Match 'deliveryQcFlags'
+        $script:ve4 | Should -Match "Stage='qc'"
+    }
+    It '多音轨保留与独立工具契约' {
+        $script:ve4 | Should -Match '\[switch\]\$NoExtraAudio'
+        $script:ve4 | Should -Match 'mux_audio_tracks\.mp4'
+        $script:ve4 | Should -Match 'extraPreserved'
+        $script:ve4 | Should -Match '多音轨封装：主轨 AAC'
+        $script:at | Should -Match 'chair\.audio_tracks\.v1'
+        $script:at | Should -Match 'chair_attach_cover\.ps1'
+    }
+}
