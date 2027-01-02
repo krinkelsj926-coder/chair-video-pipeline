@@ -189,7 +189,15 @@ Describe '按镜头调色体检工具契约' {
         $script:sgpy | Should -Match 'refine_cut_times'
         $script:sgpy | Should -Match '--no-cut-refine'
         $script:sgpy | Should -Match '--cut-refine-fps'
-        $script:sgpy | Should -Match 'back < 0\.5 \* d'
+        $script:sgpy | Should -Match 'rgb_to_hsv_units'
+        $script:sgpy | Should -Match 'compute_content_metrics'
+        $script:sgpy | Should -Match 'delta_edges'
+        $script:sgpy | Should -Match '_filter_cuts_flash_merge'
+        $script:sgpy | Should -Match 'chair\.cut_detection\.v1'
+        $script:sgpy | Should -Match 'run_pyscenedetect_crosscheck'
+        $script:sgp | Should -Match '\$CutRel'
+        $script:sgp | Should -Match '\$DetectEdges'
+        $script:sgp | Should -Match '\$CrossCheck'
     }
 }
 

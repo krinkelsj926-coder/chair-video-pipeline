@@ -81,9 +81,11 @@ def probe_video(video, ffprobe):
 
 
 def decode_samples(video, ffmpeg, start, span, fps, w=160, h=90):
-    """Decode sampled RGB frames [N,H,W,3] float32 0..1. Try CUDA decode then software."""
+    """Decode sampled RGB frames [N,H,W,3] float32 0..1. Try CUDA hw-buffer (fast), CUDA download, then software."""
     vf = 'fps=%s,scale=%d:%d:flags=area,format=rgb24' % (str(fps), w, h)
+    vf_hw = 'fps=%s,scale_cuda=%d:%d,hwdownload,format=nv12,scale=%d:%d:flags=area,format=rgb24' % (str(fps), w, h, w, h)
     attempts = [
+        ('cuda_hw', [ffmpeg, '-hide_banner', '-v', 'error', '-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', '-ss', '%.6f' % start, '-t', '%.6f' % span, '-i', video, '-an', '-vf', vf_hw, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']),
         ('cuda', [ffmpeg, '-hide_banner', '-v', 'error', '-hwaccel', 'cuda', '-ss', '%.6f' % start, '-t', '%.6f' % span, '-i', video, '-an', '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']),
         ('software', [ffmpeg, '-hide_banner', '-v', 'error', '-ss', '%.6f' % start, '-t', '%.6f' % span, '-i', video, '-an', '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']),
     ]
@@ -103,26 +105,112 @@ def decode_samples(video, ffmpeg, start, span, fps, w=160, h=90):
     return None, None, last_err or 'decode failed'
 
 
-def detect_cut_indices(frames, cut_thresh=0.14, rel=1.6, win=8):
-    '''自适应镜头切点初筛：相邻帧差 + 局部滚动中位数比值（思路类似 PySceneDetect AdaptiveDetector），
-    并对单采样闪帧做反向跳变抑制；高帧率精确边界由 refine_cut_times() 在源帧率窗口内细化。'''
+def rgb_to_hsv_units(frames):
+    '''RGB [N,H,W,3] 0..1 -> OpenCV-like HSV float32 units: H 0..180, S 0..255, V 0..255.'''
+    r = frames[..., 0]; g = frames[..., 1]; b = frames[..., 2]
+    mx = frames.max(axis=-1); mn = frames.min(axis=-1); df = mx - mn
+    v = mx * 255.0
+    s = np.where(mx > 1e-6, df / np.maximum(mx, 1e-6) * 255.0, 0.0)
+    safe = np.maximum(df, 1e-6)
+    h = np.zeros_like(mx)
+    m = df > 1e-6
+    rm = m & (mx == r); gm = m & (mx == g) & (~rm); bm = m & (mx == b) & (~rm) & (~gm)
+    h[rm] = (((g - b) / safe)[rm] % 6.0)
+    h[gm] = ((g - b) / safe)[gm] + 2.0
+    h[bm] = ((g - b) / safe)[bm] + 4.0
+    h = (h * 60.0 / 2.0) % 180.0
+    return np.stack([h.astype(np.float32), s.astype(np.float32), v.astype(np.float32)], axis=-1)
+
+def edge_map(frame):
+    '''单帧边缘图（0/255），用亮度 Sobel 梯度幅度 + 自适应阈值近似 Canny 边缘差特征。'''
+    gray = (frame @ LW) * 255.0
+    gy, gx = np.gradient(gray)
+    mag = np.sqrt(gx * gx + gy * gy)
+    med = float(np.median(mag))
+    thr = max(4.0, med * 1.5)
+    return (mag > thr).astype(np.float32) * 255.0
+
+def compute_content_metrics(frames, use_edges=False, edge_weight=0.5):
+    '''PySceneDetect ContentDetector 思路：HSV 三通道逐像素平均差加权 + 可选边缘差；另保留 RGB MAE 做细化/闪光回弹判定。'''
     n = frames.shape[0]
-    diffs = np.zeros(n, dtype=np.float32)
+    hsv = rgb_to_hsv_units(frames)
+    dh = np.zeros(n, dtype=np.float32); ds = np.zeros(n, dtype=np.float32); dv = np.zeros(n, dtype=np.float32)
+    mae = np.zeros(n, dtype=np.float32); de = np.zeros(n, dtype=np.float32)
+    prev_e = edge_map(frames[0]) if use_edges else None
+    wsum = 3.0 + (float(edge_weight) if use_edges else 0.0)
     for i in range(1, n):
-        diffs[i] = float(np.mean(np.abs(frames[i] - frames[i - 1])))
+        h0 = hsv[i - 1]; h1 = hsv[i]
+        d = np.abs(h1 - h0)
+        # 亮度很低像素的色相/饱和度是噪声（V→0 时 S 会剧烈抖动），只在可见像素上统计色度差
+        vis = np.maximum(h1[..., 2], h0[..., 2]) > 18.0
+        if bool(vis.any()):
+            dh[i] = float(np.minimum(d[..., 0], 180.0 - d[..., 0])[vis].mean())
+            ds[i] = float(d[..., 1][vis].mean())
+        else:
+            dh[i] = 0.0; ds[i] = 0.0
+        dv[i] = float(d[..., 2].mean())
+        mae[i] = float(np.abs(frames[i] - frames[i - 1]).mean())
+        if use_edges:
+            ce = edge_map(frames[i])
+            de[i] = float(np.abs(ce - prev_e).mean())
+            prev_e = ce
+    if use_edges:
+        score = (dh + ds + dv + float(edge_weight) * de) / max(wsum, 1e-6)
+    else:
+        score = (dh + ds + dv) / 3.0
+    return {'score': score.astype(np.float32), 'mae': mae, 'delta_hue': dh, 'delta_sat': ds, 'delta_lum': dv, 'delta_edges': de}
+
+def _filter_cuts_flash_merge(cuts, metrics, frames, min_len_samples):
+    '''FlashFilter 思路：先消除“切出又快速切回原画面”的闪光双切点，再对间隔小于最短镜头的相邻切点做 MERGE（保留强切点）。'''
+    cuts = sorted([(int(i), float(sc)) for i, sc in cuts], key=lambda x: x[0])
+    mae = metrics['mae']
+    n = frames.shape[0]
+    changed = True
+    while changed and len(cuts) >= 2:
+        changed = False
+        for k in range(len(cuts) - 1):
+            i = cuts[k][0]; j = cuts[k + 1][0]
+            if j - i <= max(1, int(min_len_samples)) and 0 < i - 1 and j < n:
+                back = float(np.abs(frames[j] - frames[i - 1]).mean())
+                strength = max(float(mae[i]), 1e-6)
+                if back < 0.5 * strength and float(mae[j]) >= 0.5 * strength * 0.5:
+                    del cuts[k:k + 2]; changed = True; break
+    if min_len_samples and int(min_len_samples) > 1 and len(cuts) >= 2:
+        merged = True
+        while merged and len(cuts) >= 2:
+            merged = False
+            for k in range(len(cuts) - 1):
+                if cuts[k + 1][0] - cuts[k][0] < int(min_len_samples):
+                    a, b = cuts[k], cuts[k + 1]
+                    keep = a if a[1] >= b[1] else b
+                    cuts[k:k + 2] = [keep]
+                    merged = True; break
+    return cuts
+
+def detect_cut_indices(frames, cut_thresh=50.0, rel=2.0, win=2, use_edges=False, edge_weight=0.5, min_score=15.0, min_len_samples=3, flash_merge=True):
+    '''自适应镜头切点初筛（参考 PySceneDetect ContentDetector/AdaptiveDetector/FlashFilter）：
+    1) HSV 三通道逐像素差加权(+可选边缘) 得到 0..255 级 content score；
+    2) 与邻域窗口(不含自身)平均分比较 adaptive_ratio，结合绝对阈值/min_score；
+    3) FlashFilter：抑制切出又切回的闪光双切点；对过近切点 MERGE 保留更强切点；
+    4) 切点精确帧时刻由 refine_cut_times() 在源帧率窗口内细化。
+    返回 (cuts, metrics)；cuts=[(sample_index, score)]。'''
+    metrics = compute_content_metrics(frames, use_edges=use_edges, edge_weight=edge_weight)
+    scores = metrics['score']
+    n = frames.shape[0]
     cuts = []
     for i in range(1, n):
-        lo = max(1, i - win); hi = min(n, i + win + 1)
-        med = float(np.median(diffs[lo:hi]))
-        d = float(diffs[i])
-        if d >= cut_thresh and (d >= rel * med or d >= cut_thresh * 1.6):
-            # 单帧闪白/闪光抑制：若下一个采样帧又大幅跳回切点前画面，则视为闪帧而非硬切
-            if i + 1 < n:
-                back = float(np.mean(np.abs(frames[i + 1] - frames[i - 1])))
-                if diffs[i + 1] >= 0.5 * d and back < 0.5 * d:
-                    continue
-            cuts.append((i, d))
-    return cuts, diffs
+        lo = max(1, i - int(win)); hi = min(n, i + int(win) + 1)
+        neigh = np.concatenate([scores[lo:i], scores[i + 1:hi]])
+        avg = float(neigh.mean()) if neigh.size > 0 else 0.0
+        if avg > 1e-6:
+            ratio = float(scores[i] / avg)
+        else:
+            ratio = 999.0 if float(scores[i]) >= float(min_score) else 0.0
+        if float(scores[i]) >= float(min_score) and (ratio >= float(rel) or float(scores[i]) >= float(cut_thresh)):
+            cuts.append((i, float(scores[i])))
+    if flash_merge:
+        cuts = _filter_cuts_flash_merge(cuts, metrics, frames, int(min_len_samples))
+    return cuts, metrics
 
 def refine_cut_times(video, ffmpeg, fps_src, start, afps, n_samples, cut_indices, win_margin=0.08):
     '''把 4fps 初筛得到的切点区间用源帧率（上限 120fps）在局部窗口内重新解码定位到具体帧时刻。
@@ -319,6 +407,41 @@ def write_ppm(path, arr_u8):
         f.write(arr_u8.tobytes())
 
 
+def run_pyscenedetect_crosscheck(video, start, end, threshold=27.0, min_scene_len=15, python_exe=None, content_only=False):
+    '''可选复核：调用外部 PySceneDetect（若解释器已安装 scenedetect）检测全片镜头边界，过滤到当前分析范围内与 Chair 切点比对。失败不阻断主流程。'''
+    exe = python_exe or sys.executable
+    code = ("import sys, json; sys.stdout.reconfigure(encoding='utf-8'); \n"
+            "from scenedetect import open_video, SceneManager\n"
+            "try:\n from scenedetect.detectors import AdaptiveDetector\nexcept Exception:\n AdaptiveDetector=None\n"
+            "from scenedetect.detectors import ContentDetector\n"
+            "v=open_video(sys.argv[1]); sm=SceneManager(); thr=float(sys.argv[2]); msl=int(sys.argv[3]); use_content=sys.argv[4]=='1'\n"
+            "det=ContentDetector(threshold=thr, min_scene_len=msl) if (use_content or AdaptiveDetector is None) else AdaptiveDetector(adaptive_threshold=float(sys.argv[5]), min_scene_len=msl, min_content_val=float(sys.argv[6]))\n"
+            "sm.add_detector(det); sm.detect_scenes(video=v, show_progress=False); sl=sm.get_scene_list(start_in_scene=False); print(json.dumps({'cuts':[float(x[0].get_seconds()) for x in sl[1:]],'method':det.__class__.__name__}))")
+    cmd = [exe, '-c', code, video, str(threshold), str(min_scene_len), '1' if content_only else '0', '3.0', '15.0']
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+        if r.returncode != 0:
+            err = (r.stderr or b'').decode('utf-8', 'replace').strip().splitlines()[-1:] or ['rc=%s' % r.returncode]
+            return {'method': 'pyscenedetect', 'available': False, 'error': '; '.join(err)[:300]}
+        j = json.loads((r.stdout or b'{}').decode('utf-8', 'replace') or '{}')
+        cuts = [round(float(t), 4) for t in (j.get('cuts') or []) if start - 0.25 <= float(t) <= end + 0.25]
+        return {'method': 'pyscenedetect', 'available': True, 'detector': j.get('method'), 'cuts': cuts}
+    except Exception as e:
+        return {'method': 'pyscenedetect', 'available': False, 'error': str(e)[:300]}
+
+def compare_cut_sets(chair_times, other_times, tol=0.5):
+    chair = sorted(float(t) for t in chair_times); other = sorted(float(t) for t in other_times)
+    used = set(); matched_chair = []; chair_only = []; other_only = []
+    for t in chair:
+        cand = [(abs(t - u), j) for j, u in enumerate(other) if j not in used and abs(t - u) <= tol]
+        if cand:
+            cand.sort(); used.add(cand[0][1]); matched_chair.append(round(t, 4))
+        else:
+            chair_only.append(round(t, 4))
+    for j, u in enumerate(other):
+        if j not in used: other_only.append(round(u, 4))
+    return {'matched': len(matched_chair), 'chair_only': chair_only, 'other_only': other_only, 'tolerance_sec': tol}
+
 def main():
     ap = argparse.ArgumentParser(description='Chair shot-aware grading assistant (read-only)')
     ap.add_argument('--video', required=True)
@@ -328,14 +451,22 @@ def main():
     ap.add_argument('--start', type=float, default=0.0, help='analysis start seconds')
     ap.add_argument('--duration', type=float, default=0.0, help='analysis duration seconds (0=to end)')
     ap.add_argument('--analyze-fps', type=float, default=4.0)
-    ap.add_argument('--cut-thresh', type=float, default=0.14)
-    ap.add_argument('--cut-rel', type=float, default=1.6)
+    ap.add_argument('--cut-thresh', type=float, default=50.0, help='strong absolute content score threshold (0..255 HSV-weighted mean diff fallback)')
+    ap.add_argument('--cut-rel', type=float, default=2.0, help='adaptive ratio threshold vs local neighbor average score')
+    ap.add_argument('--min-cut-score', type=float, default=15.0, help='minimum content score for a candidate cut')
+    ap.add_argument('--adaptive-window', type=int, default=2, help='neighbor window size (samples each side, excluding self)')
+    ap.add_argument('--detect-edges', action='store_true', help='add edge-difference feature (Sobel edge map) to content score')
+    ap.add_argument('--edge-weight', type=float, default=0.5, help='edge component weight when --detect-edges is enabled')
+    ap.add_argument('--no-flash-merge', action='store_true', help='disable FlashFilter-style flash suppression and close-cut merge')
     ap.add_argument('--min-shot-sec', type=float, default=0.75)
     ap.add_argument('--samples', type=int, default=4)
     ap.add_argument('--max-shots', type=int, default=80)
     ap.add_argument('--no-preview', action='store_true')
     ap.add_argument('--no-cut-refine', action='store_true')
     ap.add_argument('--cut-refine-fps', type=float, default=0.0, help='refinement fps cap (0=auto min(src,120))')
+    ap.add_argument('--cross-check', choices=['none', 'pyscenedetect'], default='none', help='optional external PySceneDetect cross-check (unavailable is non-fatal)')
+    ap.add_argument('--pyscenedetect-python', default='', help='python executable with scenedetect installed (default current interpreter)')
+    ap.add_argument('--pyscenedetect-content', action='store_true', help='use PySceneDetect ContentDetector instead of AdaptiveDetector for cross-check')
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -360,7 +491,10 @@ def main():
         raise RuntimeError('无法解码分析帧: ' + str(err))
     n = frames.shape[0]
     end = start + n / afps
-    cuts, diffs = detect_cut_indices(frames, float(args.cut_thresh), float(args.cut_rel))
+    cuts, cut_metrics = detect_cut_indices(frames, float(args.cut_thresh), float(args.cut_rel), win=int(args.adaptive_window),
+                                            use_edges=bool(args.detect_edges), edge_weight=float(args.edge_weight),
+                                            min_score=float(args.min_cut_score), min_len_samples=max(2, int(round(args.min_shot_sec * afps))),
+                                            flash_merge=(not bool(args.no_flash_merge)))
     shots = build_shots(n, afps, cuts, start, end, float(args.min_shot_sec), int(args.max_shots))
     refined = {}
     if not args.no_cut_refine and len(shots) > 1:
@@ -381,7 +515,34 @@ def main():
                     if hi > lo:
                         rt2 = max(lo, min(hi, rt))
                         shots[k]['end'] = float(rt2); shots[k + 1]['start'] = float(rt2)
-    log('[shot_grade] frames=%d analyzed=%.2fs..%.2fs cuts=%d shots=%d decode=%s' % (n, start, end, len(cuts), len(shots), mode))
+    log('[shot_grade] frames=%d analyzed=%.2fs..%.2fs cuts=%d shots=%d decode=%s detector=%s(hsv%s, thresh=%.1f, rel=%.2f, min=%.1f, win=%d, flash_merge=%s)' % (
+        n, start, end, len(cuts), len(shots), mode, 'content', '+edges' if args.detect_edges else '', float(args.cut_thresh), float(args.cut_rel), float(args.min_cut_score), int(args.adaptive_window), not bool(args.no_flash_merge)))
+    # optional external detector cross-check (non-fatal)
+    cross_check = None
+    if args.cross_check == 'pyscenedetect':
+        msl = max(2, int(round(float(args.min_shot_sec) * (fps if fps > 0 else 30.0))))
+        cc = run_pyscenedetect_crosscheck(args.video, start, end, threshold=float(args.cut_thresh), min_scene_len=msl, python_exe=(args.pyscenedetect_python or None), content_only=bool(args.pyscenedetect_content))
+        cross_check = cc
+        if cc.get('available'):
+            chair_times = [shots[k]['start'] for k in range(1, len(shots))] if len(shots) > 0 else []
+            cc.update(compare_cut_sets(chair_times, cc.get('cuts') or []))
+            log('[shot_grade] cross-check %s: ref=%d cuts matched=%d chair_only=%d ref_only=%d' % (cc.get('detector') or 'pyscenedetect', len(cc.get('cuts') or []), cc.get('matched', 0), len(cc.get('chair_only') or []), len(cc.get('other_only') or [])))
+        else:
+            log('[shot_grade] cross-check skipped (pyscenedetect unavailable): %s' % cc.get('error'))
+    # write per-sample component metrics archive
+    cut_archive = os.path.join(args.out_dir, 'cut_detection.json')
+    cut_rows = []
+    cut_set = set(int(i) for i, _ in cuts)
+    for i in range(n):
+        cut_rows.append({'i': i, 't': round(start + i / afps, 5), 'cut': i in cut_set,
+                         'score': round(float(cut_metrics['score'][i]), 4), 'mae': round(float(cut_metrics['mae'][i]), 5),
+                         'delta_hue': round(float(cut_metrics['delta_hue'][i]), 4), 'delta_sat': round(float(cut_metrics['delta_sat'][i]), 4),
+                         'delta_lum': round(float(cut_metrics['delta_lum'][i]), 4), 'delta_edges': round(float(cut_metrics['delta_edges'][i]), 4)})
+    with open(cut_archive, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump({'schema': 'chair.cut_detection.v1', 'video': os.path.abspath(args.video), 'analyze_fps': afps, 'start': start, 'end': round(end, 4),
+                   'params': {'cut_thresh': float(args.cut_thresh), 'cut_rel': float(args.cut_rel), 'min_cut_score': float(args.min_cut_score), 'adaptive_window': int(args.adaptive_window), 'detect_edges': bool(args.detect_edges), 'edge_weight': float(args.edge_weight), 'min_shot_sec': float(args.min_shot_sec), 'flash_merge': not bool(args.no_flash_merge)},
+                   'cuts': [{'sample': int(i), 't': round(start + i / afps, 4), 'score': round(float(sc), 4)} for i, sc in cuts],
+                   'cross_check': cross_check, 'samples': cut_rows}, f, ensure_ascii=False)
 
     fps_src = fps if fps > 0 else 30.0
     total_frames = info['nb_frames'] or int(round(vid_dur * fps_src))
@@ -466,7 +627,7 @@ def main():
     lines.append('')
     lines.append('- 源视频：`%s`' % args.video)
     lines.append('- 规格：%sx%s @ %s fps，%s 帧，时长 %.3fs，%s，pix_fmt=%s' % (info['width'], info['height'], round(info['fps'], 4), info['nb_frames'], info['duration'], info['codec'], info['pix_fmt']))
-    lines.append('- 分析范围：%.2fs – %.2fs（%.2f fps 抽样，解码=%s，切点阈值=%.2f，最短镜头=%.2fs；自适应帧差+闪光抑制，切点按源帧率局部细化）' % (start, end, afps, mode, args.cut_thresh, args.min_shot_sec))
+    lines.append('- 分析范围：%.2fs – %.2fs（%.2f fps 抽样，解码=%s，Content 分数阈值=%.1f/0..255，自适应比值=%.2f，最小分=%.1f，邻域=%d，最短镜头=%.2fs；HSV 加权%s+FlashFilter 闪光抑制/近切点合并，切点按源帧率局部细化）' % (start, end, afps, mode, args.cut_thresh, args.cut_rel, args.min_cut_score, args.adaptive_window, args.min_shot_sec, '+边缘' if args.detect_edges else ''))
     lines.append('- 镜头统计：共 %d 个；自动建议高光压缩 %d 个；需人工复核 %d 个；保持不动 %d 个' % (len(out_shots), counts.get('grade_lut', 0), counts.get('review', 0), counts.get('keep', 0)))
     lines.append('- 说明：本工具只读，未修改源视频；自动建议仅针对高光严重剪切/泛白的镜头，先看 `grade_sheet.jpg` 预览，确认后用 Resolve 按镜头套 LUT。')
     lines.append('')
@@ -496,6 +657,14 @@ def main():
         if sheet:
             lines.append('汇总预览图：`%s`' % sheet)
             lines.append('')
+    if cross_check is not None:
+        lines.append('## 外部检测器复核（PySceneDetect）')
+        lines.append('')
+        if cross_check.get('available'):
+            lines.append('- 检测器=%s，复核切点=%d，与 Chair 匹配=%d（±%.2fs），Chair 独有=%s，外部独有=%s' % (cross_check.get('detector') or 'pyscenedetect', len(cross_check.get('cuts') or []), cross_check.get('matched', 0), cross_check.get('tolerance_sec', 0.5), cross_check.get('chair_only'), cross_check.get('other_only')))
+        else:
+            lines.append('- 未安装/无法运行 scenedetect（不影响 Chair 主检测）：%s' % cross_check.get('error'))
+        lines.append('')
     lines.append('## 人工复核建议')
     lines.append('')
     revs = [s for s in out_shots if s['review']]
@@ -510,11 +679,11 @@ def main():
 
     result = {
         'schema': SCHEMA, 'video': os.path.abspath(args.video), 'info': info,
-        'params': {'start': start, 'analyzed_end': round(end, 4), 'analyze_fps': afps, 'cut_thresh': args.cut_thresh,
+        'params': {'start': start, 'analyzed_end': round(end, 4), 'analyze_fps': afps, 'cut_thresh': args.cut_thresh, 'cut_rel': args.cut_rel, 'min_cut_score': args.min_cut_score, 'adaptive_window': args.adaptive_window, 'detect_edges': bool(args.detect_edges), 'edge_weight': args.edge_weight, 'flash_merge': not bool(args.no_flash_merge),
                    'cut_rel': args.cut_rel, 'min_shot_sec': args.min_shot_sec, 'samples': args.samples, 'max_shots': args.max_shots, 'decode': mode},
         'summary': {'shots': len(out_shots), 'auto_lut': counts.get('grade_lut', 0), 'review': counts.get('review', 0), 'keep': counts.get('keep', 0),
-                    'luts': sorted(set(v['file'] for v in lut_cache.values()))},
-        'report': rpt, 'sheet': sheet, 'previews': auto_previews, 'shots': out_shots,
+                    'luts': sorted(set(v['file'] for v in lut_cache.values())), 'cut_detection_file': cut_archive, 'cuts': len(cuts)},
+        'report': rpt, 'sheet': sheet, 'previews': auto_previews, 'cut_detection': cut_archive, 'cross_check': cross_check, 'shots': out_shots,
     }
     jpath = os.path.join(args.out_dir, 'grade_plan.json')
     with open(jpath, 'w', encoding='utf-8', newline='\n') as f:

@@ -1,4 +1,4 @@
-﻿# Chair
+# Chair
 
 > **Chair = 把「轮椅子 (Wheelchair)」的 Wheel 拆掉，只剩 Chair。**
 > 名字取自「轮椅上的人」——一个**自用、半自动**的视频后期处理流水线：4K / 120fps 补帧、超分、降噪、调色、编码，以及自动队列、封面、字幕、体检、修复和手机版副档。
@@ -51,7 +51,7 @@
 | 成片生成手机版 | `chair_mobile.ps1 -Video <成品> -Tier standard120 -OutDir <目录>` |
 | 手机版并发批量 | `chair_mobile_parallel.py` |
 | 开工前水印角标预检 | `chair_overlay_precheck.ps1 -Video <源>` |
-| 按镜头调色体检（只读，LUT建议） | `chair_shot_grade.ps1 -Video <成片/源> [-Start 秒 -Duration 秒]` |
+| 按镜头调色体检（只读，LUT建议） | `chair_shot_grade.ps1 -Video <成片/源> [-Start 秒 -Duration 秒] [-CutRel 2.0 -CutThresh 50 -DetectEdges] [-CrossCheck pyscenedetect]` |
 | 源素材基线 + 成片对照双检（只读） | `chair_delivery_qc.ps1 -Source <源视频> [-Final <成片>] |
 | 已有成片补回额外音轨（非默认轨） | `chair_audio_tracks.ps1 -Video <成片> -Source <源视频> [-OutDir <目录>]` |
 | 可选高质去水印（alpha-aware + ProPainter，慢） | `chair_watermark_remove.ps1 -Video <视频> -Mask <同尺寸掩码PNG> -OutDir <目录>` |
@@ -77,7 +77,7 @@
 
 ## 主要能力（细节）
 - **源素材基线 + 成片对照双检**：`chair_delivery_qc.ps1 -Source <源视频>` 只读生成源基线档案；加 `-Final <成片>` 做前后对照——核对时长/帧数比例/画幅/音画漂移、按相对时间对齐抽样的亮度/高光剪切/饱和/对比/清晰度/内容相关性与 ebur128 响度/真峰值，输出 PASS/WARN/FAIL、`delivery_report.md`、`delivery_qc.json` 和左源右成片的 `compare_sheet.jpg`。WARN/热样本用于人工看片定位，硬时长/帧数/画幅/缺失音轨才 FAIL。
-- **按镜头调色体检**：`chair_shot_grade.ps1 -Video <成片/源> [-Start 190 -Duration 102]` 按镜头抽样体检（自适应帧差 + 闪光抑制，并用源帧率局部窗口把切点细化到具体切换帧），只读不改源；对过曝/泛白镜头给出高光肩部压缩 `.cube` LUT 与前后预览图，正常镜头保持不动，黑白高调风格镜头与 HDR 源自动跳过；输出 `grade_plan.json`、`grade_report.md`、`previews/`，确认后再用 Resolve 按镜头套 LUT。
+- **按镜头调色体检**：`chair_shot_grade.ps1 -Video <成片/源> [-Start 190 -Duration 102]` 按镜头抽样体检（PySceneDetect 思路的 HSV 三通道加权内容分 + 邻域自适应比值 + FlashFilter 闪光抑制/近切点合并；`-DetectEdges` 可加边缘差特征，`-CutRel`/`-CutThresh`/`-MinCutScore` 可调阈值；源帧率局部窗口把切点细化到具体切换帧），只读不改源；对过曝/泛白镜头给出高光肩部压缩 `.cube` LUT 与前后预览图，正常镜头保持不动，黑白高调风格镜头与 HDR 源自动跳过；输出 `grade_plan.json`、`grade_report.md`、`cut_detection.json`（逐样本 HSV/边缘分量档案）、`previews/`，确认后再用 Resolve 按镜头套 LUT。可选 `-CrossCheck pyscenedetect [-PySceneDetectPython <解释器>]` 用外部 PySceneDetect 复核切点（未安装不影响主检测，仅记录差异）。
 - **开工前水印预检**：`chair_overlay_precheck.ps1 -Video <成片/源>` 抽帧生成 `overlay_check.jpg` 并提示四角带固定水印/台标可疑区（仅提示，需人工确认，不自动擦除）；队列脚本每个任务开工前自动跑一次，日志看 `[overlay]`/`OVERLAY_SUSPECT`，`-NoOverlayCheck` 可关闭。
 
 - **主流水线 `ve.ps1`**：拆帧 → RIFE 分块补帧 → Real-ESRGAN 超分 → 可选降噪/调色 → NVENC 编码 → 严格帧数校验；失败保留断点，自动重试 GPU 异常。

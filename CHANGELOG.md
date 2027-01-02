@@ -3,6 +3,15 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.16.0] - 2027-01-02
+
+### Changed
+- 升级 `chair_shot_grade.ps1/.py` 的自动切镜检测：参考 PySceneDetect 的 ContentDetector / AdaptiveDetector / FlashFilter 思路，改为 HSV 三通道逐像素加权内容分（暗部低亮度像素的色相/饱和度噪声过滤）+ 可选边缘差特征（`-DetectEdges`）；邻域比值自适应阈值（`-CutRel` 默认 2.0，强绝对分 `-CutThresh` 默认 50，最小分 `-MinCutScore` 默认 15）+ 闪光双切点抑制与过近切点合并（保留强切点）；切点继续按源帧率局部细化。新增 `cut_detection.json` 逐样本分量指标档案和报告方法说明。
+
+### Added
+- 可选外部复核：`-CrossCheck pyscenedetect [-PySceneDetectPython <解释器>] [-ContentCrossCheck]` 在已安装 PySceneDetect 的解释器中运行独立切点检测并与 Chair 结果比对（±0.5s 匹配/差异写入报告与 JSON）；未安装时自动跳过，不阻断主流程。
+- 解码优先级优化：硬件显存帧直接 `scale_cuda` 后下载为 160x90，实测 4K120 BLACK★ 102s 抽样解码约 19s（旧路径约 105s 以上），失败自动回退软件解码。
+
 ## [0.15.2] - 2027-01-02
 
 ### Added

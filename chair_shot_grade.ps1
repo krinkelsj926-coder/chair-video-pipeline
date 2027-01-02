@@ -4,7 +4,13 @@
     [double]$Start = 0,
     [double]$Duration = 0,
     [double]$AnalyzeFps = 4,
-    [double]$CutThresh = 0.14,
+    [double]$CutThresh = 50,
+    [double]$CutRel = 2.0,
+    [double]$MinCutScore = 15,
+    [switch]$DetectEdges,
+    [ValidateSet('none','pyscenedetect')][string]$CrossCheck = 'none',
+    [string]$PySceneDetectPython = '',
+    [switch]$ContentCrossCheck,
     [double]$MinShotSec = 0.75,
     [int]$Samples = 4,
     [int]$MaxShots = 80,
@@ -27,9 +33,13 @@ $safe = ($base -replace '[^A-Za-z0-9._-]', '_'); if ($safe.Length -gt 60) { $saf
 $sub = Join-Path $OutDir $safe
 $argList = @($pyScript, '--video', $Video, '--ffmpeg', $ff, '--ffprobe', $fp, '--out-dir', $sub,
     '--start', [string]$Start, '--duration', [string]$Duration, '--analyze-fps', [string]$AnalyzeFps,
-    '--cut-thresh', [string]$CutThresh, '--min-shot-sec', [string]$MinShotSec,
+    '--cut-thresh', [string]$CutThresh, '--cut-rel', [string]$CutRel, '--min-cut-score', [string]$MinCutScore, '--min-shot-sec', [string]$MinShotSec,
     '--samples', [string]$Samples, '--max-shots', [string]$MaxShots)
 if ($NoPreview) { $argList += '--no-preview' }
+if ($DetectEdges) { $argList += '--detect-edges' }
+if ($CrossCheck -ne 'none') { $argList += @('--cross-check', $CrossCheck) }
+if ($PySceneDetectPython) { $argList += @('--pyscenedetect-python', $PySceneDetectPython) }
+if ($ContentCrossCheck) { $argList += '--pyscenedetect-content' }
 $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 try {
     $out = & $py @argList 2>$null | Out-String
