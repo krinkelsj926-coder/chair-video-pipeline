@@ -169,3 +169,22 @@ Describe 'Hi-Res 封面徽章严格判定契约' {
         $script:cover | Should -Not -Match '\$asr -ge 88200'
     }
 }
+
+Describe '按镜头调色体检工具契约' {
+    BeforeAll {
+        $script:sgp = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_shot_grade.ps1') -Raw -Encoding UTF8
+        $script:sgpy = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_shot_grade.py') -Raw -Encoding UTF8
+    }
+    It '包装脚本调用 Python 引擎并校验 plan schema' {
+        $script:sgp | Should -Match 'chair_shot_grade\.py'
+        $script:sgp | Should -Match 'chair\.shot_grade\.plan\.v1'
+    }
+    It '引擎只读且含高光肩部 LUT、黑白风格跳过与人工复核分支' {
+        $script:sgpy | Should -Match 'chair\.shot_grade\.plan\.v1'
+        $script:sgpy | Should -Match 'stylized_bw_skip_auto'
+        $script:sgpy | Should -Match 'highlight_overload'
+        $script:sgpy | Should -Match 'write_cube'
+        $script:sgpy | Should -Match 'low_contrast_haze'
+        $script:sgpy | Should -Match 'color_cast'
+    }
+}

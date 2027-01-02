@@ -3,6 +3,11 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.12.0] - 2027-01-02
+
+### Added
+- 新增按镜头只读调色体检助手 `chair_shot_grade.ps1` + `chair_shot_grade.py`：先检测镜头切点，再逐镜头统计亮度分位、高光剪切比例、对比跨度、饱和度与近中性偏色；仅对确认过曝/泛白且非黑白风格化的镜头给出高光肩部压缩 3D LUT（33³ .cube，含 knee/ceil/饱和度参数），输出 `grade_plan.json`、`grade_report.md`、LUT 与前后对比预览图 `grade_sheet.jpg`；默认只读不改源视频，正常镜头保持不动，黑白高调风格镜头与 HDR 源自动跳过，不明确情况只列人工复核（低对比灰雾/偏色白平衡建议），支持 `-Start/-Duration/-AnalyzeFps/-CutThresh/-MinShotSec/-Samples/-MaxShots/-NoPreview`。实测：Silvia 4 镜头全保持、dexter 14 镜头全跳过（黑白）、调色前 BLACK★ 190–292s 49 镜头识别 27 个过曝高光压缩镜头/3 复核/19 保持，调色后 BLACK★ 同段 34 镜头全部保持；新增静态契约测试。
+
 ## [0.11.2] - 2027-01-02
 
 ### Fixed

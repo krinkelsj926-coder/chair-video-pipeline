@@ -46,6 +46,7 @@
 | 成片生成手机版 | `chair_mobile.ps1 -Video <成品> -Tier standard120 -OutDir <目录>` |
 | 手机版并发批量 | `chair_mobile_parallel.py` |
 | 开工前水印角标预检 | `chair_overlay_precheck.ps1 -Video <源>` |
+| 按镜头调色体检（只读，LUT建议） | `chair_shot_grade.ps1 -Video <成片/源> [-Start 秒 -Duration 秒]` |
 | 成品体检 / 修复 / 查重 / 字幕 | `chair_inspect.ps1`、`chair_repair_auto.ps1`、`chair_dupe_scan.ps1`、`chair_subtitles*.ps1` |
 
 > 仓库只包含脚本与文档；`tools/` 中的 FFmpeg、RIFE、Real-ESRGAN、ASR 模型与 `ascii/` 的 MSYS2 需要按本机环境准备（约 5GB）。示例路径和部分硬编码规则需要按你的目录修改。
@@ -66,6 +67,7 @@
 完整操作见 [`使用说明.txt`](使用说明.txt)。
 
 ## 主要能力（细节）
+- **按镜头调色体检**：`chair_shot_grade.ps1 -Video <成片/源> [-Start 190 -Duration 102]` 按镜头抽样体检，只读不改源；对过曝/泛白镜头给出高光肩部压缩 `.cube` LUT 与前后预览图，正常镜头保持不动，黑白高调风格镜头与 HDR 源自动跳过；输出 `grade_plan.json`、`grade_report.md`、`previews/`，确认后再用 Resolve 按镜头套 LUT。
 - **开工前水印预检**：`chair_overlay_precheck.ps1 -Video <成片/源>` 抽帧生成 `overlay_check.jpg` 并提示四角带固定水印/台标可疑区（仅提示，需人工确认，不自动擦除）；队列脚本每个任务开工前自动跑一次，日志看 `[overlay]`/`OVERLAY_SUSPECT`，`-NoOverlayCheck` 可关闭。
 
 - **主流水线 `ve.ps1`**：拆帧 → RIFE 分块补帧 → Real-ESRGAN 超分 → 可选降噪/调色 → NVENC 编码 → 严格帧数校验；失败保留断点，自动重试 GPU 异常。
