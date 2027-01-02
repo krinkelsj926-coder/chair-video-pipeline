@@ -145,3 +145,17 @@ Describe '保持帧 HoldFix 静态契约' {
         $script:ve | Should -Match 'RemoveAt'
     }
 }
+
+
+Describe '硬切 CutFix 等时长契约（回归护栏）' {
+    It 'cutfix v3 对跨切点插值帧统一取切点前一源帧，不按最近源帧提前显示下一镜头' {
+        $script:ve | Should -Match 'cutfix_done_v3'
+        $script:ve | Should -Not -Match '\$pickIdx\s*=\s*if \(\$frac -lt 0\.5\)'
+        $script:ve | Should -Match 'Get-ChairTemporalReplacements -PairIndices \$cutIdxList'
+        $script:ve | Should -Match '-Pick "previous"'
+        $script:ve | Should -Match '保持切点前一源帧'
+    }
+    It 'HoldFix 同样取前一源帧以维持每源帧固定显示时长' {
+        $script:ve | Should -Match '-PairIndices @\(\$holdPairsValid\)[^\r\n]*-Pick "previous"'
+    }
+}

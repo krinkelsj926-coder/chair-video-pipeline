@@ -1,12 +1,13 @@
-﻿﻿﻿# 更新日志
+﻿# 更新日志
 
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
-## [Unreleased]
+## [0.11.1] - 2027-01-02
 
 ### Fixed
 - 修正 `ve.ps1` 进度 ETA 文案：`Fmt-Sec` 先把秒数四舍五入到整秒再拆分，避免出现“8 分 60 秒”；超分启动提示改为“按经验速率预计约 …”，不再出现“33 分 22 秒/秒”。
+- 修正硬切 CutFix 的时间线节拍：`ve.ps1` 对跨硬切区间不再按“最近源帧”替换，改为统一保持切点前一源帧（`Get-ChairTemporalReplacements -Pick "previous"`），避免下一镜头提前出现及源帧驻留 3/7 帧不均造成顿挫；完成标记升级为 `w\.cutfix_done_v3`（旧任务可重做 cutfix），HoldFix 同步改为前一源帧且 watchdog 清理 v3 标记；新增静态契约与 Pester 等时长回归测试。
 
 ## [0.11.0] - 2026-12-31
 

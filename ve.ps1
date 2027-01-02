@@ -972,7 +972,8 @@ foreach ($file in $inputs) {
     # 实现：GPU 解码 + ffmpeg 一次算完整相邻帧 SSIM 序列，替代原来的 PowerShell 双重循环（2.3 亿次数组访问）。
     $cutFlag = Join-Path $dir "w\.cutfix_done"
     $cutFlagV2 = Join-Path $dir "w\.cutfix_done_v2"
-    if (-not (Test-Path -LiteralPath $cutFlagV2)) {
+        $cutFlagV3 = Join-Path $dir "w\.cutfix_done_v3"
+    if (-not (Test-Path -LiteralPath $cutFlagV3)) {
         Say "  [cutfix] 检测硬切（SSIM 序列）..."
         $ssimLog = Join-Path $dir "w\ssim.log"
         Remove-Item -LiteralPath $ssimLog -Force -ErrorAction SilentlyContinue
@@ -1020,37 +1021,28 @@ foreach ($file in $inputs) {
             Say ("  [cutfix] 命中超过上限 {0}（源帧 5%），只修差异最大的 {0} 处" -f $limit)
             $cuts = @($cuts | Sort-Object Score | Select-Object -First $limit)
         }
-        # 切点感知插帧：对跨硬切点生成的输出帧，不再保留跨镜头混合帧，替换为距离更近的源帧（tie 取后一帧）
+        # 切点感知插帧（v3）：硬切区间 (idx-1, idx) 内、idx+1 帧时间戳尚未到达；
+        # 所有中间输出帧统一保持切点前一源帧 idx，不能按“最近源帧”提前显示下一镜头。
+        # 这样每个源帧仍占据固定输出帧数（例如 24→120 每源帧 5 帧），避免切点处 3/7 帧驻留不均。
         $fixedTotal = 0; $fixedMissing = 0
         $ratioFix = [double]$state.interpMult
         if ($ratioFix -le 0) { $ratioFix = 1.0 }
         $srcTotalFix = [int]$state.srcFrames
         $targetFix = [int]$state.targetFrames
-        foreach ($cut in $cuts) {
-            $idx = [int]$cut.Idx
-            if ($idx -lt 1 -or $idx -ge $srcTotalFix) { continue }
-            $gStart = [int][math]::Floor(($idx - 1) * $ratioFix) + 1
-            $gEnd = [int][math]::Ceiling($idx * $ratioFix)
-            if ($gStart -lt 1) { $gStart = 1 }
-            if ($gEnd -gt $targetFix) { $gEnd = $targetFix }
-            for ($g = $gStart; $g -le $gEnd; $g++) {
-                $x = ($g - 1) / $ratioFix
-                if ($x -gt ($idx - 1) -and $x -lt $idx) {
-                    $frac = $x - ($idx - 1)
-                    if ($frac -ge 0.001 -and $frac -le 0.999) {
-                        $pickIdx = if ($frac -lt 0.5) { $idx } else { $idx + 1 }
-                        $srcFrame = Join-Path $framesDir ("f{0:D6}.jpg" -f $pickIdx)
-                        $dstFrame = Join-Path $outDir ("{0:D8}.jpg" -f $g)
-                        if ((Test-Path -LiteralPath $srcFrame) -and (Test-Path -LiteralPath $dstFrame)) {
-                            try { [System.IO.File]::Copy($srcFrame, $dstFrame, $true); $fixedTotal++ } catch { $fixedMissing++ }
-                        } else { $fixedMissing++ }
-                    }
-                }
-            }
+        $cutIdxList = @($cuts | ForEach-Object { [int]$_.Idx })
+        $cutRepl = @(Get-ChairTemporalReplacements -PairIndices $cutIdxList -SrcFrames $srcTotalFix -TargetFrames $targetFix -Ratio $ratioFix -Pick "previous")
+        foreach ($rp in $cutRepl) {
+            $g = [int]$rp.OutputIndex; $pickIdx = [int]$rp.SourceFrame
+            $srcFrame = Join-Path $framesDir ("f{0:D6}.jpg" -f $pickIdx)
+            $dstFrame = Join-Path $outDir ("{0:D8}.jpg" -f $g)
+            if ((Test-Path -LiteralPath $srcFrame) -and (Test-Path -LiteralPath $dstFrame)) {
+                try { [System.IO.File]::Copy($srcFrame, $dstFrame, $true); $fixedTotal++ } catch { $fixedMissing++ }
+            } else { $fixedMissing++ }
         }
-        Say ("  [cutfix] 切点感知插帧：跨切点输出帧替换为最近源帧 {0} 帧（缺失/跳过 {1}）" -f $fixedTotal, $fixedMissing)
+        Say ("  [cutfix] 切点感知插帧：跨切点输出帧保持切点前一源帧 {0} 帧（缺失/跳过 {1}）" -f $fixedTotal, $fixedMissing)
         New-Item -ItemType File -Path $cutFlag -Force | Out-Null
         New-Item -ItemType File -Path $cutFlagV2 -Force | Out-Null
+        New-Item -ItemType File -Path $cutFlagV3 -Force | Out-Null
         $state.lastUpdate = (Now)
         Save-State $statePath $state
     } else {
@@ -1059,7 +1051,7 @@ foreach ($file in $inputs) {
 
     # ---- stage: holdfix (duplicate/hold frame aware interpolation) ----
     # 动漫常见一拍二/一拍三与重复帧：相邻源帧几乎相同（SSIM 高且帧差极小）时，
-    # RIFE 在这些区间生成的中间帧只会带来抖动/线条变形；直接替换为最近源帧保持画面稳定。
+    # RIFE 在这些区间生成的中间帧只会带来抖动/线条变形；直接替换为前一源帧保持稳定并维持等时长节拍。
     # 必须同时看 SSIM 与 YMAX：静态背景上只有小物体运动时 SSIM 也会很高，但 YMAX 很大，
     # 这类不能判为保持帧（实测 30fps 样本 SSIM 0.9978 但 YMAX=120）。
     $holdFlagV1 = Join-Path $dir "w\.holdfix_done_v1"
@@ -1124,7 +1116,7 @@ foreach ($file in $inputs) {
                 $ratioHold = 1.0
                 if ($srcHold -gt 0 -and $targetHold -gt 0) { $ratioHold = [double]$targetHold / [double]$srcHold }
                 $holdPairsValid = @($holdPairs | Where-Object { [int]$_ -ge 1 -and [int]$_ -lt $srcHold })
-                $holdRepl = @(Get-ChairTemporalReplacements -PairIndices @($holdPairsValid) -SrcFrames $srcHold -TargetFrames $targetHold -Ratio $ratioHold -Pick "nearest")
+                $holdRepl = @(Get-ChairTemporalReplacements -PairIndices @($holdPairsValid) -SrcFrames $srcHold -TargetFrames $targetHold -Ratio $ratioHold -Pick "previous")
                 foreach ($rp in $holdRepl) {
                     $g = [int]$rp.OutputIndex; $pickIdx = [int]$rp.SourceFrame
                     $srcFrame = Join-Path $framesDir ("f{0:D6}.jpg" -f $pickIdx)

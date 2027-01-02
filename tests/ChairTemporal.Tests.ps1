@@ -50,3 +50,14 @@ Describe 'ChairTemporal 输出帧替换映射' {
         @(Get-ChairTemporalReplacements -PairIndices @(2) -SrcFrames 5 -TargetFrames 5 -Ratio 1.0).Count | Should -Be 0
     }
 }
+
+Describe '硬切 CutFix 等时长映射（回归）' {
+    It '24→120fps 硬切 idx=114：跨切点 4 个插值帧全取前一源帧 114，不提前显示 115' {
+        $r = @(Get-ChairTemporalReplacements -PairIndices @(114) -SrcFrames 200 -TargetFrames 1000 -Ratio 5.0 -Pick previous)
+        ($r | ForEach-Object { "$($_.OutputIndex)->$($_.SourceFrame)" }) -join ',' | Should -Be '567->114,568->114,569->114,570->114'
+    }
+    It '30→120fps 硬切 idx=3：跨切点 3 个插值帧全取前一源帧 3' {
+        $r = @(Get-ChairTemporalReplacements -PairIndices @(3) -SrcFrames 5 -TargetFrames 20 -Ratio 4.0 -Pick previous)
+        ($r | ForEach-Object { "$($_.OutputIndex)->$($_.SourceFrame)" }) -join ',' | Should -Be '10->3,11->3,12->3'
+    }
+}
