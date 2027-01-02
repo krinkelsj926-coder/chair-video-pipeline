@@ -47,6 +47,7 @@
 | 手机版并发批量 | `chair_mobile_parallel.py` |
 | 开工前水印角标预检 | `chair_overlay_precheck.ps1 -Video <源>` |
 | 按镜头调色体检（只读，LUT建议） | `chair_shot_grade.ps1 -Video <成片/源> [-Start 秒 -Duration 秒]` |
+| 源素材基线 + 成片对照双检（只读） | `chair_delivery_qc.ps1 -Source <源视频> [-Final <成片>]` |
 | 成品体检 / 修复 / 查重 / 字幕 | `chair_inspect.ps1`、`chair_repair_auto.ps1`、`chair_dupe_scan.ps1`、`chair_subtitles*.ps1` |
 
 > 仓库只包含脚本与文档；`tools/` 中的 FFmpeg、RIFE、Real-ESRGAN、ASR 模型与 `ascii/` 的 MSYS2 需要按本机环境准备（约 5GB）。示例路径和部分硬编码规则需要按你的目录修改。
@@ -67,6 +68,7 @@
 完整操作见 [`使用说明.txt`](使用说明.txt)。
 
 ## 主要能力（细节）
+- **源素材基线 + 成片对照双检**：`chair_delivery_qc.ps1 -Source <源视频>` 只读生成源基线档案；加 `-Final <成片>` 做前后对照——核对时长/帧数比例/画幅/音画漂移、按相对时间对齐抽样的亮度/高光剪切/饱和/对比/清晰度/内容相关性与 ebur128 响度/真峰值，输出 PASS/WARN/FAIL、`delivery_report.md`、`delivery_qc.json` 和左源右成片的 `compare_sheet.jpg`。WARN/热样本用于人工看片定位，硬时长/帧数/画幅/缺失音轨才 FAIL。
 - **按镜头调色体检**：`chair_shot_grade.ps1 -Video <成片/源> [-Start 190 -Duration 102]` 按镜头抽样体检，只读不改源；对过曝/泛白镜头给出高光肩部压缩 `.cube` LUT 与前后预览图，正常镜头保持不动，黑白高调风格镜头与 HDR 源自动跳过；输出 `grade_plan.json`、`grade_report.md`、`previews/`，确认后再用 Resolve 按镜头套 LUT。
 - **开工前水印预检**：`chair_overlay_precheck.ps1 -Video <成片/源>` 抽帧生成 `overlay_check.jpg` 并提示四角带固定水印/台标可疑区（仅提示，需人工确认，不自动擦除）；队列脚本每个任务开工前自动跑一次，日志看 `[overlay]`/`OVERLAY_SUSPECT`，`-NoOverlayCheck` 可关闭。
 

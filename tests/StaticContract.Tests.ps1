@@ -188,3 +188,26 @@ Describe '按镜头调色体检工具契约' {
         $script:sgpy | Should -Match 'color_cast'
     }
 }
+
+Describe '源素材基线与成片双检工具契约' {
+    BeforeAll {
+        $script:dqp = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_delivery_qc.ps1') -Raw -Encoding UTF8
+        $script:dqpy = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_delivery_qc.py') -Raw -Encoding UTF8
+    }
+    It '包装脚本调用 Python 引擎并校验 profile / delivery schema' {
+        $script:dqp | Should -Match 'chair_delivery_qc\.py'
+        $script:dqp | Should -Match 'chair\.source_profile\.v1'
+        $script:dqp | Should -Match 'chair\.delivery_qc\.v1'
+        $script:dqp | Should -Match '-Final'
+    }
+    It '引擎含抽样对齐、画面指标、音频响度真峰与告警/硬失败分支' {
+        $script:dqpy | Should -Match 'chair\.source_profile\.v1'
+        $script:dqpy | Should -Match 'chair\.delivery_qc\.v1'
+        $script:dqpy | Should -Match 'ebur128=peak=true'
+        $script:dqpy | Should -Match 'highlight_clipping_up'
+        $script:dqpy | Should -Match 'loudness_changed'
+        $script:dqpy | Should -Match 'duration_mismatch'
+        $script:dqpy | Should -Match 'frame_count_mismatch'
+        $script:dqpy | Should -Match 'compare_sheet\.jpg'
+    }
+}

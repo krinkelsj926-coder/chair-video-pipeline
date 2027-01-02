@@ -3,6 +3,10 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.13.0] - 2027-01-02
+
+### Added
+- 新增源素材基线档案 + 成片对照双检工具 `chair_delivery_qc.ps1` + `chair_delivery_qc.py`：只填 `-Source` 时抽取均匀时间点生成源素材基线档案（规格、起始时间/帧数/画幅、画质抽样、响度真峰、`source_profile.json/.md`、原始抽样拼图）；同时填 `-Final` 时做前后对照：硬规格/时长/帧数比例/画幅/音画漂移、按相对时间对齐抽样画面的亮度/高光剪切/饱和/对比/清晰度/内容相关性、首条音轨 ebur128 响度与真峰对比，并按 PASS/WARN/FAIL 输出 `delivery_qc.json`、`delivery_report.md` 与左源右成片拼图 `compare_sheet.jpg`。支持 `-Samples`、`-OutDir`、`-Json`；全程只读不改任何视频。阈值偏低时只列 WARN/热样本提示人工看片，硬时长/帧数/画幅/缺失音轨才 FAIL。实测：同文件自比零差异 PASS；Supernatural 源 vs 成片 PASS（帧率 5 倍、音画同步、内容平均相关 0.958）；Soft and we 竖屏成片 WARN（响度 -5.5 LU、风格化偏色、高光剪切热样本）；合成过亮片 WARN（高光剪切 +33.6pp/中位亮度 +0.149 等 5 项）；截短片 FAIL（duration_mismatch）。新增静态契约测试。
 ## [0.12.0] - 2027-01-02
 
 ### Added
