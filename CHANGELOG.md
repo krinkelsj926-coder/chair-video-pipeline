@@ -3,6 +3,12 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.17.0] - 2027-01-02
+
+### Added
+- 源侧统一扫描缓存：`ve.ps1` 在 HoldSkip 预扫时单次解码同时完成保持帧 SSIM+帧差扫描与 CutFix 硬切 SSIM 扫描，结果缓存到 `w/source_scan.json`（schema `chair.source_scan.v1`，按源文件大小+mtime ticks+帧数签名与阈值校验）；HoldFix/CutFix 后续直接复用缓存，缺失或签名不符自动重算，并在日志中标明复用/重算。
+- 流水线版本与扩展参数指纹：state/meta 新增 `pipelineVersion` 与 `featureKey`（paramsKey + holdfix/holdSkip/srDedup/hold 阈值/cutfix v3/deliveryQc/extraAudio）；续跑时若旧任务具有 featureKey 且不一致则拒绝混用旧中间帧；旧任务无 featureKey 时兼容沿用断点并补齐版本记录。
+- 全片节奏审计：新增 `chair_cadence_audit.ps1` + `chair_cadence_audit.py`（schema `chair.cadence_audit.v1`，只读全片 160x90 亮度帧差 + 滚动中位数基线），自动标记 freeze-then-jump 事件与前后缓冲窗口（±max(12, round(3*ratio)) 帧）、长静止段与周期性估计，输出 `<base>_cadence_audit.json/.md`。`ve.ps1` 在元数据写入后以隐藏后台进程异步启动审计，不阻塞交付；完成后回写 `meta.quality.cadenceAudit`，可用 `-NoCadenceAudit` 关闭。
 ## [0.16.0] - 2027-01-02
 
 ### Changed

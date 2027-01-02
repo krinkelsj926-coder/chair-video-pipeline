@@ -334,3 +334,31 @@ Describe '可选去水印包装工具契约' {
         $s | Should -Match 'Push-Location -LiteralPath \$AlphaDir'
     }
 }
+
+Describe '阶段2源侧扫描缓存、异步节奏审计契约' {
+    BeforeAll {
+        $script:veStage2 = Get-Content -LiteralPath (Join-Path $script:repoRoot 've.ps1') -Raw -Encoding UTF8
+        $script:cadPy = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_cadence_audit.py') -Raw -Encoding UTF8
+        $script:cadPs = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_cadence_audit.ps1') -Raw -Encoding UTF8
+    }
+    It 've.ps1 统一源侧扫描缓存、featureKey 与异步节奏审计挂接' {
+        $script:veStage2 | Should -Match 'chair\.source_scan\.v1'
+        $script:veStage2 | Should -Match 'source_scan\.json'
+        $script:veStage2 | Should -Match 'Get-ChairSourceScanSignature'
+        $script:veStage2 | Should -Match 'Invoke-ChairSourceScan'
+        $script:veStage2 | Should -Match 'featureKey'
+        $script:veStage2 | Should -Match 'pipelineVersion'
+        $script:veStage2 | Should -Match '\[switch\]\$NoCadenceAudit'
+        $script:veStage2 | Should -Match 'chair_cadence_audit\.ps1'
+        $script:veStage2 | Should -Match 'cadenceAudit'
+    }
+    It '全片节奏审计 Python/PS 工具契约' {
+        $script:cadPy | Should -Match 'chair\.cadence_audit\.v1'
+        $script:cadPy | Should -Match 'freeze_then_jump'
+        $script:cadPy | Should -Match 'cadenceAudit'
+        $script:cadPy | Should -Match 'rolling_median'
+        $script:cadPs | Should -Match 'chair\.cadence_audit\.v1'
+        $script:cadPs | Should -Match 'chair_cadence_audit\.py'
+        $script:cadPs | Should -Match 'MetaFile'
+    }
+}

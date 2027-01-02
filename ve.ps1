@@ -19,6 +19,7 @@ param(
     [switch]$NoHoldSkip,
     [switch]$NoSrDedup,
     [switch]$NoDeliveryQc,
+    [switch]$NoCadenceAudit,
     [switch]$NoExtraAudio,
     [switch]$Resume,
     [switch]$Allow4KInterpolate,
@@ -361,6 +362,8 @@ foreach ($file in $inputs) {
     $srcSize = [long]$file.Length
     $srcMtime = [long]$file.LastWriteTimeUtc.Ticks
     $paramsKey = ('{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}' -f $TargetFps,$SuperRes,$Denoise,$Color,$Vhs,$Crt,$EncMode,$TemporalDenoise,$Cas,$Dither,$AudioMode)
+    $pipelineVersion = [string]$ChairVersion
+    $featureKey = ('{0}|holdfix={1};holdSkip={2};srDedup={3};holdSsim={4};holdMaxDiff={5};holdMaxAvgDiff={6};cutfix=v3;deliveryQc={7};extraAudio={8}' -f $paramsKey,(-not $NoHoldFix),(-not $NoHoldSkip),(-not $NoSrDedup),$HoldSsim,$HoldMaxDiff,$HoldMaxAvgDiff,(-not $NoDeliveryQc),(-not $NoExtraAudio))
     $state = Get-State $statePath
     if (-not $state -or -not $Resume) {
         $state = [pscustomobject]@{
@@ -379,6 +382,8 @@ foreach ($file in $inputs) {
             srcSize      = $srcSize
             srcMtime     = $srcMtime
             paramsKey    = $paramsKey
+            featureKey   = $featureKey
+            pipelineVersion = $pipelineVersion
             srcSar       = $srcSar
             srcHasAudio  = $srcHasAudio
             holdsDetected = 0
@@ -404,6 +409,16 @@ foreach ($file in $inputs) {
             $report += [pscustomobject]@{ File=$base; Status='FAIL'; Stage='input'; Note='source changed since last run' }
             continue
         }
+        $stFeature = ''; if ($state.featureKey) { $stFeature = [string]$state.featureKey }
+        if ($stFeature -and $stFeature -ne $featureKey) {
+            Say "  [state] 续跑扩展参数/实现版本与上次不一致，拒绝混用旧中间帧"
+            Say ("    old: " + $stFeature)
+            Say ("    new: " + $featureKey)
+            $report += [pscustomobject]@{ File=$base; Status='FAIL'; Stage='input'; Note='resume feature key changed' }
+            continue
+        }
+        if (-not $stFeature) { Say '  [state] 旧任务无 featureKey：沿用现有断点并补充版本记录'; $state | Add-Member -NotePropertyName featureKey -NotePropertyValue $featureKey -Force }
+        if (-not $state.pipelineVersion) { $state | Add-Member -NotePropertyName pipelineVersion -NotePropertyValue $pipelineVersion -Force }
         if (-not $state.paramsKey) { $state | Add-Member -NotePropertyName paramsKey -NotePropertyValue $paramsKey -Force }
         if (-not $state.srcSize) { $state | Add-Member -NotePropertyName srcSize -NotePropertyValue $srcSize -Force }
         if (-not $state.srcMtime) { $state | Add-Member -NotePropertyName srcMtime -NotePropertyValue $srcMtime -Force }
@@ -619,8 +634,111 @@ foreach ($file in $inputs) {
         Say ("  [interp] 未勾选补帧，跳过（保持 {0}fps 原帧率）" -f $TargetFps)
     }
     if (-not $NoInterp) {
+    function Get-ChairSourceScanSignature {
+        param([string]$SrcFile,[int]$SrcFrames)
+        $fi = Get-Item -LiteralPath $SrcFile
+        return ('{0}|{1}|{2}' -f [long]$fi.Length, [long]$fi.LastWriteTimeUtc.Ticks, $SrcFrames)
+    }
+    function Read-ChairSourceScanCache {
+        param([string]$WorkDir)
+        $p = Join-Path (Join-Path $WorkDir 'w') 'source_scan.json'
+        if (-not (Test-Path -LiteralPath $p)) { return $null }
+        try { return (Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return $null }
+    }
+    function Save-ChairSourceScanCache {
+        param([string]$WorkDir,[string]$Section,[System.Collections.IDictionary]$Value)
+        $wdir = Join-Path $WorkDir 'w'
+        if (-not (Test-Path -LiteralPath $wdir)) { New-Item -ItemType Directory -Path $wdir -Force | Out-Null }
+        $p = Join-Path $wdir 'source_scan.json'
+        $doc = [ordered]@{ schema='chair.source_scan.v1'; version=1; updatedAt=(Now); hold=$null; cut=$null }
+        if (Test-Path -LiteralPath $p) {
+            try {
+                $old = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($old.hold) { $doc.hold = $old.hold }
+                if ($old.cut) { $doc.cut = $old.cut }
+            } catch { }
+        }
+        $doc[$Section] = $Value
+        $tmp = $p + '.tmp'
+        [IO.File]::WriteAllText($tmp, ($doc | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
+        Move-Item -LiteralPath $tmp -Destination $p -Force -ErrorAction SilentlyContinue
+    }
+    function Invoke-ChairSourceScan {
+        param([string]$WorkDir,[string]$SrcFile,[int]$SrcFrames,[double]$MinSsim,[int]$MaxDiff,[double]$MaxAvgDiff,[double]$CutSsim,[switch]$Force)
+        $sig = Get-ChairSourceScanSignature -SrcFile $SrcFile -SrcFrames $SrcFrames
+        $doc = Read-ChairSourceScanCache -WorkDir $WorkDir
+        if (-not $Force -and $doc -and $doc.hold -and $doc.cut -and ([string]$doc.hold.sig -eq $sig) -and ([string]$doc.cut.sig -eq $sig) -and ([double]$doc.hold.minSsim -eq $MinSsim) -and ([int]$doc.hold.maxDiff -eq $MaxDiff) -and ([double]$doc.hold.maxAvgDiff -eq $MaxAvgDiff) -and ([double]$doc.cut.cutSsim -eq $CutSsim)) {
+            $hp = @($doc.hold.pairs | ForEach-Object { [int]$_ })
+            $ch = @($doc.cut.hits | ForEach-Object { [pscustomobject]@{ Idx=[int]$_.idx; Score=[double]$_.score } })
+            Say ('  [scan] 复用源侧扫描缓存：保持帧 {0} 处 / 硬切 {1} 处' -f $hp.Count, $ch.Count)
+            return [pscustomobject]@{ HoldPairs=$hp; CutHits=$ch; HoldFromCache=$true; CutFromCache=$true }
+        }
+        Say ('  [scan] 源侧统一扫描（单次解码）：保持帧 + 硬切...')
+        $wdir = Join-Path $WorkDir 'w'
+        foreach ($f in @('hold.ssim.log','hold.diff.log','cut.ssim.log')) { Remove-Item -LiteralPath (Join-Path $wdir $f) -Force -ErrorAction SilentlyContinue }
+        $hs = 320
+        $gpuChain = '[0:v]hwdownload,format=nv12,split=2[u][v];[u]scale=' + $hs + ':-2,split=4[a][b][c][d];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[c]trim=start_frame=1,setpts=PTS-STARTPTS,format=gray[gx];[d]setpts=PTS-STARTPTS,format=gray[gy];[x][y]ssim=stats_file=hold.ssim.log[s];[gx][gy]blend=all_mode=difference,signalstats,metadata=print:file=hold.diff.log[dout];[v]scale=480:-2,split[a2][b2];[a2]trim=start_frame=1,setpts=PTS-STARTPTS[x2];[b2]setpts=PTS-STARTPTS[y2];[x2][y2]ssim=stats_file=cut.ssim.log[cs]'
+        $gpuArgs = @('-y','-v','error','-hwaccel','cuda','-hwaccel_output_format','cuda','-i',$SrcFile,'-filter_complex',$gpuChain,'-map','[s]','-map','[dout]','-map','[cs]','-f','null','-')
+        Push-Location -LiteralPath $wdir
+        try { $null = Invoke-Native -Exe $FFMPEG -ArgList $gpuArgs -Label 'sourcescan' } catch { } finally { Pop-Location }
+        $holdSsimPath = Join-Path $wdir 'hold.ssim.log'; $holdDiffPath = Join-Path $wdir 'hold.diff.log'; $cutSsimPath = Join-Path $wdir 'cut.ssim.log'
+        $ok = (Test-Path -LiteralPath $holdSsimPath) -and ((Get-Item -LiteralPath $holdSsimPath).Length -gt 16) -and (Test-Path -LiteralPath $cutSsimPath) -and ((Get-Item -LiteralPath $cutSsimPath).Length -gt 16)
+        if (-not $ok) {
+            Say '  [scan] GPU 解码统计不可用，回退 CPU...'
+            foreach ($f in @('hold.ssim.log','hold.diff.log','cut.ssim.log')) { Remove-Item -LiteralPath (Join-Path $wdir $f) -Force -ErrorAction SilentlyContinue }
+            $cpuChain = '[0:v]split=2[u][v];[u]scale=' + $hs + ':-2,split=4[a][b][c][d];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[c]trim=start_frame=1,setpts=PTS-STARTPTS,format=gray[gx];[d]setpts=PTS-STARTPTS,format=gray[gy];[x][y]ssim=stats_file=hold.ssim.log[s];[gx][gy]blend=all_mode=difference,signalstats,metadata=print:file=hold.diff.log[dout];[v]scale=480:-2,split[a2][b2];[a2]trim=start_frame=1,setpts=PTS-STARTPTS[x2];[b2]setpts=PTS-STARTPTS[y2];[x2][y2]ssim=stats_file=cut.ssim.log[cs]'
+            $cpuArgs = @('-y','-v','error','-i',$SrcFile,'-filter_complex',$cpuChain,'-map','[s]','-map','[dout]','-map','[cs]','-f','null','-')
+            Push-Location -LiteralPath $wdir
+            try { $null = Invoke-Native -Exe $FFMPEG -ArgList $cpuArgs -Label 'sourcescancpu' } catch { } finally { Pop-Location }
+            $ok = (Test-Path -LiteralPath $holdSsimPath) -and ((Get-Item -LiteralPath $holdSsimPath).Length -gt 16) -and (Test-Path -LiteralPath $cutSsimPath) -and ((Get-Item -LiteralPath $cutSsimPath).Length -gt 16)
+        }
+        $pairs = @()
+        if ($ok) {
+            $sv = New-Object System.Collections.Generic.List[double]
+            foreach ($ln in [System.IO.File]::ReadLines($holdSsimPath)) { if ($ln -match 'All:([0-9.eE+\-]+)') { [void]$sv.Add([double]$Matches[1]) } }
+            $ymax = New-Object System.Collections.Generic.List[int]
+            $yavg = New-Object System.Collections.Generic.List[double]
+            if (Test-Path -LiteralPath $holdDiffPath) {
+                foreach ($ln in [System.IO.File]::ReadLines($holdDiffPath)) {
+                    if ($ln -match 'YMAX=([0-9.eE+\-]+)') { [void]$ymax.Add([int][math]::Round([double]$Matches[1])) }
+                    elseif ($ln -match 'YAVG=([0-9.eE+\-]+)') { [void]$yavg.Add([double]$Matches[1]) }
+                }
+            }
+            $holdPairLimit = [int]$SrcFrames - 1
+            if ($holdPairLimit -gt 0) {
+                while ($sv.Count -gt $holdPairLimit) { $sv.RemoveAt($sv.Count - 1) }
+                while ($ymax.Count -gt $holdPairLimit) { $ymax.RemoveAt($ymax.Count - 1) }
+                while ($yavg.Count -gt $holdPairLimit) { $yavg.RemoveAt($yavg.Count - 1) }
+            }
+            if ($sv.Count -gt 0 -and $ymax.Count -gt 0) { $pairs = @(Find-ChairHoldPairs -Ssim $sv.ToArray() -YMax $ymax.ToArray() -YAvg $yavg.ToArray() -MinSsim $MinSsim -MaxDiff $MaxDiff -MaxAvgDiff $MaxAvgDiff) }
+        }
+        $cuts = @()
+        if (Test-Path -LiteralPath $cutSsimPath) {
+            $ln = 0
+            foreach ($line in [System.IO.File]::ReadLines($cutSsimPath)) {
+                $ln++
+                if ($line -match 'All:([0-9.eE+\-]+)') {
+                    $cv = [double]$Matches[1]
+                    if ($cv -lt $CutSsim) { $cuts += [pscustomobject]@{ Idx=$ln; Score=[math]::Round($cv,4) } }
+                }
+            }
+        }
+        if ($ok) {
+            Save-ChairSourceScanCache -WorkDir $WorkDir -Section 'hold' -Value ([ordered]@{ sig=$sig; minSsim=$MinSsim; maxDiff=$MaxDiff; maxAvgDiff=$MaxAvgDiff; width=$hs; pairs=@($pairs); scannedAt=(Now) })
+            Save-ChairSourceScanCache -WorkDir $WorkDir -Section 'cut' -Value ([ordered]@{ sig=$sig; cutSsim=$CutSsim; width=480; hits=@($cuts | ForEach-Object { [ordered]@{ idx=[int]$_.Idx; score=[double]$_.Score } }); scannedAt=(Now) })
+            Say ('  [scan] 源侧扫描完成并写入缓存：保持帧 {0} 处 / 硬切候选 {1} 处' -f @($pairs).Count, @($cuts).Count)
+        } else { Say '  [scan] 源侧统计日志缺失，跳过缓存写入' }
+        foreach ($f in @('hold.ssim.log','hold.diff.log','cut.ssim.log')) { Remove-Item -LiteralPath (Join-Path $wdir $f) -Force -ErrorAction SilentlyContinue }
+        return [pscustomobject]@{ HoldPairs=@($pairs); CutHits=@($cuts); HoldFromCache=$false; CutFromCache=$false }
+    }
     function Get-ChairSourceHoldPairs {
         param([string]$WorkDir,[string]$SrcFile,[int]$SrcFrames,[double]$MinSsim,[int]$MaxDiff,[double]$MaxAvgDiff)
+        $sig = Get-ChairSourceScanSignature -SrcFile $SrcFile -SrcFrames $SrcFrames
+        $doc = Read-ChairSourceScanCache -WorkDir $WorkDir
+        if ($doc -and $doc.hold -and ([string]$doc.hold.sig -eq $sig) -and ([double]$doc.hold.minSsim -eq $MinSsim) -and ([int]$doc.hold.maxDiff -eq $MaxDiff) -and ([double]$doc.hold.maxAvgDiff -eq $MaxAvgDiff)) {
+            Say ('  [holdfix] 复用源侧扫描缓存：保持帧 {0} 处' -f @($doc.hold.pairs).Count)
+            return @($doc.hold.pairs | ForEach-Object { [int]$_ })
+        }
         $ssimLog = 'hold.ssim.log'; $diffLog = 'hold.diff.log'
         $ssimPath = Join-Path (Join-Path $WorkDir 'w') $ssimLog
         $diffPath = Join-Path (Join-Path $WorkDir 'w') $diffLog
@@ -658,6 +776,7 @@ foreach ($file in $inputs) {
             }
             if ($sv.Count -gt 0 -and $ymax.Count -gt 0) { $pairs = @(Find-ChairHoldPairs -Ssim $sv.ToArray() -YMax $ymax.ToArray() -YAvg $yavg.ToArray() -MinSsim $MinSsim -MaxDiff $MaxDiff -MaxAvgDiff $MaxAvgDiff) }
             Remove-Item -LiteralPath $ssimPath,$diffPath -Force -ErrorAction SilentlyContinue
+            Save-ChairSourceScanCache -WorkDir $WorkDir -Section 'hold' -Value ([ordered]@{ sig=$sig; minSsim=$MinSsim; maxDiff=$MaxDiff; maxAvgDiff=$MaxAvgDiff; width=$hs; pairs=@($pairs); scannedAt=(Now) })
         } else { Say '  [holdfix] 统计日志缺失，跳过保持帧修复（不影响成片）' }
         return $pairs
     }
@@ -725,7 +844,11 @@ foreach ($file in $inputs) {
     $holdFlagPre = Join-Path $dir 'w\.holdfix_done_v1'
     if (-not $NoHoldFix -and -not $NoHoldSkip -and -not (Test-Path -LiteralPath $holdFlagPre) -and $outCount -lt $target) {
         Say ('  [holdskip] 源侧预扫重复/保持帧（SSIM>={0}, YMAX<={1}, YAVG<={2}）...' -f $HoldSsim, $HoldMaxDiff, $HoldMaxAvgDiff)
-        $preHoldPairs = @(Get-ChairSourceHoldPairs -WorkDir $dir -SrcFile $file.FullName -SrcFrames $frameCount -MinSsim $HoldSsim -MaxDiff $HoldMaxDiff -MaxAvgDiff $HoldMaxAvgDiff)
+        $scanPre = Invoke-ChairSourceScan -WorkDir $dir -SrcFile $file.FullName -SrcFrames $frameCount -MinSsim $HoldSsim -MaxDiff $HoldMaxDiff -MaxAvgDiff $HoldMaxAvgDiff -CutSsim $CutSsim
+        $preHoldPairs = @($scanPre.HoldPairs)
+        $preCutScanned = [bool]$scanPre.CutFromCache
+        $state | Add-Member -NotePropertyName sourceScan -NotePropertyValue ($(if ($scanPre.HoldFromCache -and $scanPre.CutFromCache) { 'cache_hit' } else { 'computed' })) -Force
+        Save-State $statePath $state
         $preHoldScanned = $true
         foreach ($hp in $preHoldPairs) { $holdPairSet[[int]$hp] = $true }
         Say ('  [holdskip] 命中保持帧 {0} 处；补帧阶段直接复制源帧、跳过对应 RIFE 生成' -f $preHoldPairs.Count)
@@ -1113,46 +1236,54 @@ foreach ($file in $inputs) {
     $cutFlagV2 = Join-Path $dir "w\.cutfix_done_v2"
         $cutFlagV3 = Join-Path $dir "w\.cutfix_done_v3"
     if (-not (Test-Path -LiteralPath $cutFlagV3)) {
-        Say "  [cutfix] 检测硬切（SSIM 序列）..."
-        $ssimLog = Join-Path $dir "w\ssim.log"
-        Remove-Item -LiteralPath $ssimLog -Force -ErrorAction SilentlyContinue
-        $ssimChain = '[0:v]hwdownload,format=nv12,scale=480:-2,split[a][b];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[x][y]ssim=stats_file=ssim.log'
-        $ssimArgs = @('-y','-v','error','-hwaccel','cuda','-hwaccel_output_format','cuda','-i',$file.FullName,'-filter_complex',$ssimChain,'-f','null','-')
-        Push-Location -LiteralPath (Join-Path $dir "w")
-        try {
-            $null = Invoke-Native -Exe $FFMPEG -ArgList $ssimArgs -Label 'ssimseq'
-        } finally {
-            Pop-Location
-        }
         $cuts = @()
-        if (-not (Test-Path -LiteralPath $ssimLog)) {
-            Say "  [cutfix] GPU 解码不可用，回退 CPU..."
-            $ssimChainCpu = '[0:v]scale=480:-2,split[a][b];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[x][y]ssim=stats_file=ssim.log'
-            $ssimArgsCpu = @('-y','-v','error','-i',$file.FullName,'-filter_complex',$ssimChainCpu,'-f','null','-')
+        $cacheDoc = Read-ChairSourceScanCache -WorkDir $dir
+        $scanSig = Get-ChairSourceScanSignature -SrcFile $file.FullName -SrcFrames ([int]$state.srcFrames)
+        if ($cacheDoc -and $cacheDoc.cut -and ([string]$cacheDoc.cut.sig -eq $scanSig) -and ([double]$cacheDoc.cut.cutSsim -eq $CutSsim)) {
+            $cuts = @($cacheDoc.cut.hits | ForEach-Object { [pscustomobject]@{ Idx=[int]$_.idx; Score=[math]::Round([double]$_.score,4) } })
+            Say ('  [cutfix] 复用源侧扫描缓存：命中 {0} 处 (SSIM<{1})' -f $cuts.Count, $CutSsim)
+        } else {
+            Say "  [cutfix] 检测硬切（SSIM 序列）..."
+            $ssimLog = Join-Path $dir "w\ssim.log"
+            Remove-Item -LiteralPath $ssimLog -Force -ErrorAction SilentlyContinue
+            $ssimChain = '[0:v]hwdownload,format=nv12,scale=480:-2,split[a][b];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[x][y]ssim=stats_file=ssim.log'
+            $ssimArgs = @('-y','-v','error','-hwaccel','cuda','-hwaccel_output_format','cuda','-i',$file.FullName,'-filter_complex',$ssimChain,'-f','null','-')
             Push-Location -LiteralPath (Join-Path $dir "w")
             try {
-                $null = Invoke-Native -Exe $FFMPEG -ArgList $ssimArgsCpu -Label 'ssimseqcpu'
+                $null = Invoke-Native -Exe $FFMPEG -ArgList $ssimArgs -Label 'ssimseq'
             } finally {
                 Pop-Location
             }
-        }
-        if (Test-Path -LiteralPath $ssimLog) {
-            $ln = 0
-            foreach ($line in [System.IO.File]::ReadLines($ssimLog)) {
-                $ln++
-                if ($line -match 'All:([\d.]+)') {
-                    $sv = [double]$Matches[1]
-                    if ($sv -lt $CutSsim) {
-                        $cuts += [pscustomobject]@{ Idx = $ln; Score = [math]::Round($sv, 4) }
-                    }
+            if (-not (Test-Path -LiteralPath $ssimLog)) {
+                Say "  [cutfix] GPU 解码不可用，回退 CPU..."
+                $ssimChainCpu = '[0:v]scale=480:-2,split[a][b];[a]trim=start_frame=1,setpts=PTS-STARTPTS[x];[b]setpts=PTS-STARTPTS[y];[x][y]ssim=stats_file=ssim.log'
+                $ssimArgsCpu = @('-y','-v','error','-i',$file.FullName,'-filter_complex',$ssimChainCpu,'-f','null','-')
+                Push-Location -LiteralPath (Join-Path $dir "w")
+                try {
+                    $null = Invoke-Native -Exe $FFMPEG -ArgList $ssimArgsCpu -Label 'ssimseqcpu'
+                } finally {
+                    Pop-Location
                 }
             }
-            Remove-Item -LiteralPath $ssimLog -Force -ErrorAction SilentlyContinue
-        }
-        Say ("  [cutfix] 命中 {0} 处 (SSIM<{1})" -f $cuts.Count, $CutSsim)
-        if ($cuts.Count -gt 0) {
-            $first3 = ($cuts | Select-Object -First 3 | ForEach-Object { "f$($_.Idx)(ssim=$($_.Score))" }) -join ' '
-            Say ("  [cutfix] 前几处: $first3")
+            if (Test-Path -LiteralPath $ssimLog) {
+                $ln = 0
+                foreach ($line in [System.IO.File]::ReadLines($ssimLog)) {
+                    $ln++
+                    if ($line -match 'All:([\d.]+)') {
+                        $sv = [double]$Matches[1]
+                        if ($sv -lt $CutSsim) {
+                            $cuts += [pscustomobject]@{ Idx = $ln; Score = [math]::Round($sv, 4) }
+                        }
+                    }
+                }
+                Remove-Item -LiteralPath $ssimLog -Force -ErrorAction SilentlyContinue
+                Save-ChairSourceScanCache -WorkDir $dir -Section 'cut' -Value ([ordered]@{ sig=$scanSig; cutSsim=$CutSsim; width=480; hits=@($cuts | ForEach-Object { [ordered]@{ idx=[int]$_.Idx; score=[double]$_.Score } }); scannedAt=(Now) })
+            }
+            Say ('  [cutfix] 命中 {0} 处 (SSIM<{1})' -f $cuts.Count, $CutSsim)
+            if ($cuts.Count -gt 0) {
+                $first3 = ($cuts | Select-Object -First 3 | ForEach-Object { "f$($_.Idx)(ssim=$($_.Score))" }) -join ' '
+                Say ("  [cutfix] 前几处: $first3")
+            }
         }
         # 快剪素材可能有几十处切点；只修差异最极端的那一批，避免整片被冻结变卡
         $limit = [math]::Max(3, [int]($state.srcFrames * 0.05))
@@ -1966,13 +2097,15 @@ foreach ($file in $inputs) {
         $metaObj = [ordered]@{
             schema = 'chair.meta.v1'
             generatedAt = (Now)
+            pipelineVersion = $pipelineVersion
+            featureKey = $featureKey
             output = $deliverPath
             outputFile = [IO.Path]::GetFileName($deliverPath)
             video = [ordered]@{ codec=$outCodec; width=$outW; height=$outH; fps=$vr; frames=$vf; duration=[math]::Round($vd,3); sizeMB=[math]::Round($outLen/1MB,2); bitrateMbps=$outMbps; sar=$vSarOut }
             audio = [ordered]@{ present=($ad -gt 0); duration=[math]::Round($ad,3); codec='AAC'; bitrate='256k'; trackCount=@($audioTrackSummary).Count; extraPreserved=$extraAudioPreserved; tracks=@($audioTrackSummary) }
-            quality = [ordered]@{ blackSegments=$black; verify='passed'; holdsDetected=([int]$state.holdsDetected); holdsFixed=([int]$state.holdsFixed); srDedupTotal=([int]$state.srDedupTotal); srDedupUnique=([int]$state.srDedupUnique); srDedupSkipped=([int]$state.srDedupSkipped); holdSkipSavedOut=([int]$state.holdSkipSavedOut); deliveryQc=$qcVerdict; deliveryQcFlags=$qcFlags; deliveryQcHot=$qcHot; deliveryQcReport=$qcReportPath }
+            quality = [ordered]@{ blackSegments=$black; verify='passed'; holdsDetected=([int]$state.holdsDetected); holdsFixed=([int]$state.holdsFixed); srDedupTotal=([int]$state.srDedupTotal); srDedupUnique=([int]$state.srDedupUnique); srDedupSkipped=([int]$state.srDedupSkipped); holdSkipSavedOut=([int]$state.holdSkipSavedOut); deliveryQc=$qcVerdict; deliveryQcFlags=$qcFlags; deliveryQcHot=$qcHot; deliveryQcReport=$qcReportPath; sourceScan=$([string]$state.sourceScan); cadenceAudit=$(if ($NoCadenceAudit) { 'disabled' } else { 'pending' }) }
             source = [ordered]@{ path=$file.FullName; sizeMB=[math]::Round($srcSize/1MB,2); frames=$frameCount; srcFps=$srcFps; srcVideoDur=[math]::Round($srcVideoDur,3); videoStartOffsetSec=[math]::Round([double]$videoStartOffset,6) }
-            params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize; holdFix=(-not $NoHoldFix); holdSsim=$HoldSsim; holdMaxDiff=$HoldMaxDiff; holdMaxAvgDiff=$HoldMaxAvgDiff; holdSkip=(-not $NoHoldSkip); srDedup=(-not $NoSrDedup); deliveryQc=(-not $NoDeliveryQc); extraAudio=(-not $NoExtraAudio) }
+            params = [ordered]@{ targetFps=$TargetFps; interpMult=[math]::Round($interpMult,6); superRes=$SuperRes; denoise=$Denoise; color=$Color; vhs=$Vhs; crt=$Crt; encMode=$EncMode; temporalDenoise=$TemporalDenoise; cas=$Cas; dither=$Dither; volumeMode=$AudioMode; paramsKey=$paramsKey; chunkSize=[int]$state.chunkSize; holdFix=(-not $NoHoldFix); holdSsim=$HoldSsim; holdMaxDiff=$HoldMaxDiff; holdMaxAvgDiff=$HoldMaxAvgDiff; holdSkip=(-not $NoHoldSkip); srDedup=(-not $NoSrDedup); deliveryQc=(-not $NoDeliveryQc); cadenceAudit=(-not $NoCadenceAudit); extraAudio=(-not $NoExtraAudio) }
             timing = [ordered]@{ totalSec=[int]((Get-Date) - $tFile).TotalSeconds; interpSec=[int]$secInterp; superresSec=[int]$secSr; encodeSec=[int]$secEncode }
             tags = @('chair','video','4k120')
         }
@@ -1982,6 +2115,18 @@ foreach ($file in $inputs) {
         [IO.File]::WriteAllText($metaTmp, ($metaObj | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
         Move-Item -LiteralPath $metaTmp -Destination $metaTarget -Force -ErrorAction Stop
         Say ('  [meta] 元数据已写入 ' + $metaTarget)
+        if (-not $NoCadenceAudit) {
+            try {
+                $cadScript = Join-Path $PSScriptRoot 'chair_cadence_audit.ps1'
+                if (Test-Path -LiteralPath $cadScript) {
+                    $cadDir = Join-Path $dir 'quality_gate'
+                    if (-not (Test-Path -LiteralPath $cadDir)) { New-Item -ItemType Directory -Path $cadDir -Force | Out-Null }
+                    $cadArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',(Quote-Arg $cadScript),'-Video',(Quote-Arg $deliverPath),'-OutDir',(Quote-Arg $cadDir),'-MetaFile',(Quote-Arg $metaTarget))
+                    Start-Process -FilePath 'powershell.exe' -ArgumentList $cadArgs -WindowStyle Hidden | Out-Null
+                    Say '  [cadence] 全片节奏审计已在后台异步启动（不阻塞交付；结果写回 meta quality.cadenceAudit）'
+                }
+            } catch { Say ('  [cadence] 后台审计启动失败(不影响成片): ' + $_.Exception.Message) }
+        }
     } catch { Say ('  [meta] 写元数据失败: ' + $_.Exception.Message) }
     $state.stage = 'done'
     $state.lastUpdate = (Now)
