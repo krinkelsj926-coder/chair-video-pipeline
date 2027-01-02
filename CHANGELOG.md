@@ -3,6 +3,10 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.13.1] - 2027-01-02
+
+### Changed
+- 改进 `chair_shot_grade.ps1` 切镜检测：自适应帧差 + 局部滚动中位数判定，加入单采样闪光/闪白抑制，避免把一帧闪白误切成多段；对初筛切点再按源帧率（上限 120fps）在局部窗口内重新解码细化到具体镜头切换帧，镜头起止时间更贴近真实切点。新增 `--no-cut-refine` 与 `--cut-refine-fps` 可关闭或限制细化帧率。Silvia 回归由 4 镜头收敛为 3 镜头（1.25s / 9.75s 切点），其余参数与输出不变。
 ## [0.13.0] - 2027-01-02
 
 ### Added

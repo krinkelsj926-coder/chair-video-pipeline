@@ -186,6 +186,10 @@ Describe '按镜头调色体检工具契约' {
         $script:sgpy | Should -Match 'write_cube'
         $script:sgpy | Should -Match 'low_contrast_haze'
         $script:sgpy | Should -Match 'color_cast'
+        $script:sgpy | Should -Match 'refine_cut_times'
+        $script:sgpy | Should -Match '--no-cut-refine'
+        $script:sgpy | Should -Match '--cut-refine-fps'
+        $script:sgpy | Should -Match 'back < 0\.5 \* d'
     }
 }
 

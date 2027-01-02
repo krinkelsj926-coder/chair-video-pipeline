@@ -104,6 +104,8 @@ def decode_samples(video, ffmpeg, start, span, fps, w=160, h=90):
 
 
 def detect_cut_indices(frames, cut_thresh=0.14, rel=1.6, win=8):
+    '''自适应镜头切点初筛：相邻帧差 + 局部滚动中位数比值（思路类似 PySceneDetect AdaptiveDetector），
+    并对单采样闪帧做反向跳变抑制；高帧率精确边界由 refine_cut_times() 在源帧率窗口内细化。'''
     n = frames.shape[0]
     diffs = np.zeros(n, dtype=np.float32)
     for i in range(1, n):
@@ -114,8 +116,43 @@ def detect_cut_indices(frames, cut_thresh=0.14, rel=1.6, win=8):
         med = float(np.median(diffs[lo:hi]))
         d = float(diffs[i])
         if d >= cut_thresh and (d >= rel * med or d >= cut_thresh * 1.6):
+            # 单帧闪白/闪光抑制：若下一个采样帧又大幅跳回切点前画面，则视为闪帧而非硬切
+            if i + 1 < n:
+                back = float(np.mean(np.abs(frames[i + 1] - frames[i - 1])))
+                if diffs[i + 1] >= 0.5 * d and back < 0.5 * d:
+                    continue
             cuts.append((i, d))
     return cuts, diffs
+
+def refine_cut_times(video, ffmpeg, fps_src, start, afps, n_samples, cut_indices, win_margin=0.08):
+    '''把 4fps 初筛得到的切点区间用源帧率（上限 120fps）在局部窗口内重新解码定位到具体帧时刻。
+    返回 {sample_index: refined_time}，失败时保留 None。'''
+    out = {}
+    fps_ref = min(max(float(fps_src or 0.0), 8.0), 120.0)
+    for b in cut_indices:
+        if b <= 0 or b >= n_samples: continue
+        t_lo = start + (b - 1) / afps
+        t_hi = start + b / afps
+        w0 = max(0.0, t_lo - win_margin)
+        wlen = max(0.05, (t_hi - t_lo) + 2 * win_margin)
+        wf, wmode, werr = decode_samples(video, ffmpeg, w0, wlen, fps_ref, 160, 90)
+        if wf is None or wf.shape[0] < 2:
+            out[b] = None; continue
+        wd = np.zeros(wf.shape[0], dtype=np.float32)
+        for j in range(1, wf.shape[0]):
+            wd[j] = float(np.mean(np.abs(wf[j] - wf[j - 1])))
+        j = int(np.argmax(wd[1:])) + 1
+        # 只在窗口中部附近接受（避免把窗口边缘的运动误当切点）
+        if wd[j] < 0.05:
+            out[b] = None; continue
+        cut_t = w0 + j / fps_ref
+        if cut_t < t_lo - win_margin - 1.0 / fps_ref or cut_t > t_hi + win_margin + 1.0 / fps_ref:
+            out[b] = None; continue
+        mid = 0.5 * (t_lo + t_hi)
+        if abs(cut_t - mid) > 0.5 * (t_hi - t_lo) + win_margin + 0.05:
+            cut_t = mid
+        out[b] = float(cut_t)
+    return out
 
 
 def build_shots(n, fps, cuts, start, end, min_shot_sec, max_shots):
@@ -297,6 +334,8 @@ def main():
     ap.add_argument('--samples', type=int, default=4)
     ap.add_argument('--max-shots', type=int, default=80)
     ap.add_argument('--no-preview', action='store_true')
+    ap.add_argument('--no-cut-refine', action='store_true')
+    ap.add_argument('--cut-refine-fps', type=float, default=0.0, help='refinement fps cap (0=auto min(src,120))')
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -323,6 +362,25 @@ def main():
     end = start + n / afps
     cuts, diffs = detect_cut_indices(frames, float(args.cut_thresh), float(args.cut_rel))
     shots = build_shots(n, afps, cuts, start, end, float(args.min_shot_sec), int(args.max_shots))
+    refined = {}
+    if not args.no_cut_refine and len(shots) > 1:
+        cut_bi = sorted(set(int(s_['c']) for s_ in shots[:-1] if 0 < int(s_['c']) < n))
+        if len(cut_bi) <= 160:
+            fps_cap = args.cut_refine_fps if args.cut_refine_fps and args.cut_refine_fps > 0 else (fps if fps > 0 else 30.0)
+            refined = refine_cut_times(args.video, args.ffmpeg, min(fps_cap, fps if fps > 0 else fps_cap), start, afps, n, cut_bi)
+            okn = sum(1 for v in refined.values() if v is not None)
+            log('[shot_grade] cut refinement: %d/%d boundaries refined at up to %.2ffps' % (okn, len(cut_bi), min(fps_cap, fps if fps > 0 else fps_cap)))
+            # apply refined times to shot boundaries (start of next shot / end of prev shot)
+            for k in range(len(shots) - 1):
+                b = int(shots[k]['c'])
+                rt = refined.get(b)
+                if rt is not None:
+                    prev_start = shots[k]['start']; next_end = shots[k + 1]['end']
+                    # keep within neighbors & min shot length approximately
+                    lo = prev_start + 0.05; hi = next_end - 0.05
+                    if hi > lo:
+                        rt2 = max(lo, min(hi, rt))
+                        shots[k]['end'] = float(rt2); shots[k + 1]['start'] = float(rt2)
     log('[shot_grade] frames=%d analyzed=%.2fs..%.2fs cuts=%d shots=%d decode=%s' % (n, start, end, len(cuts), len(shots), mode))
 
     fps_src = fps if fps > 0 else 30.0
@@ -408,7 +466,7 @@ def main():
     lines.append('')
     lines.append('- 源视频：`%s`' % args.video)
     lines.append('- 规格：%sx%s @ %s fps，%s 帧，时长 %.3fs，%s，pix_fmt=%s' % (info['width'], info['height'], round(info['fps'], 4), info['nb_frames'], info['duration'], info['codec'], info['pix_fmt']))
-    lines.append('- 分析范围：%.2fs – %.2fs（%.2f fps 抽样，解码=%s，切点阈值=%.2f，最短镜头=%.2fs）' % (start, end, afps, mode, args.cut_thresh, args.min_shot_sec))
+    lines.append('- 分析范围：%.2fs – %.2fs（%.2f fps 抽样，解码=%s，切点阈值=%.2f，最短镜头=%.2fs；自适应帧差+闪光抑制，切点按源帧率局部细化）' % (start, end, afps, mode, args.cut_thresh, args.min_shot_sec))
     lines.append('- 镜头统计：共 %d 个；自动建议高光压缩 %d 个；需人工复核 %d 个；保持不动 %d 个' % (len(out_shots), counts.get('grade_lut', 0), counts.get('review', 0), counts.get('keep', 0)))
     lines.append('- 说明：本工具只读，未修改源视频；自动建议仅针对高光严重剪切/泛白的镜头，先看 `grade_sheet.jpg` 预览，确认后用 Resolve 按镜头套 LUT。')
     lines.append('')
