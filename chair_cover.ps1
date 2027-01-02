@@ -96,7 +96,7 @@ foreach ($t in $times) {
     $oldEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; try { & $ffmpeg @args 2>$null | Out-Null } catch { } finally { $ErrorActionPreference = $oldEap }
     if (-not (Test-Path -LiteralPath $thumb)) { continue }
     try { $m = Get-Sharpness $thumb } catch { continue }
-    if ($m.Mean -lt 6 -or $m.Mean -gt 238 -or $m.Std -lt 8) { continue }
+    if ($Time -lt 0 -and ($m.Mean -lt 6 -or $m.Mean -gt 238 -or $m.Std -lt 8)) { continue }
     $exposureFactor = 1.0 - ([math]::Abs($m.Mean - 128.0) / 300.0)
     $subPenalty = [math]::Min(0.92, [double]$m.TextRatio * 9.0)
     $quietPenalty = 1.0 - [math]::Min(0.35, ([double]$m.TopLeft / 18.0) * 0.35) - [math]::Min(0.30, ([double]$m.BottomLeft / 18.0) * 0.30)

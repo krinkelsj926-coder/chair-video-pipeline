@@ -335,6 +335,13 @@ Describe '可选去水印包装工具契约' {
     }
 }
 
+Describe '封面工具 -Time 强制帧契约' {
+    It 'chair_cover 在 -Time>=0 时绕过白底亮度/对比度候选拒绝' {
+        $coverSrc = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_cover.ps1') -Raw -Encoding UTF8
+        $coverSrc | Should -Match '\$Time -lt 0 -and \(\$m\.Mean -lt 6'
+    }
+}
+
 Describe '阶段2源侧扫描缓存、异步节奏审计契约' {
     BeforeAll {
         $script:veStage2 = Get-Content -LiteralPath (Join-Path $script:repoRoot 've.ps1') -Raw -Encoding UTF8

@@ -3,6 +3,11 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.17.1] - 2027-01-02
+
+### Fixed
+- `chair_cover.ps1`：使用 `-Time <秒>` 强制指定封面帧时，不再被白底高调画面的平均亮度/对比度候选门槛拒绝，可用于白底 MMD 成片生成内嵌封面。
+
 ## [0.17.0] - 2027-01-02
 
 ### Added
