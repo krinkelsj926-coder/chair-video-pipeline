@@ -278,3 +278,26 @@ Describe '多音轨、双检门禁与方括号路径契约' {
         $script:at | Should -Match 'chair_attach_cover\.ps1'
     }
 }
+
+Describe 'Resolve 可选自动化与按镜头 LUT 应用契约' {
+    BeforeAll {
+        $script:rs = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_resolve.py') -Raw -Encoding UTF8
+        $script:rps = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_resolve.ps1') -Raw -Encoding UTF8
+        $script:sa = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_shot_apply.py') -Raw -Encoding UTF8
+        $script:saps = Get-Content -LiteralPath (Join-Path $script:repoRoot 'chair_shot_apply.ps1') -Raw -Encoding UTF8
+    }
+    It 'chair_resolve 脚本契约' {
+        $script:rs | Should -Match 'Chair_4K120_HEVC_NVENC'
+        $script:rs | Should -Match 'Audio Only'
+        $script:rs | Should -Match 'LoadProject'
+        $script:rps | Should -Match 'ResolvePython\.exe'
+    }
+    It 'chair_shot_apply 仅对 grade_lut 镜头套 LUT 且按帧切段' {
+        $script:sa | Should -Match 'grade_lut'
+        $script:sa | Should -Match 'chair\.shot_apply\.result\.v1'
+        $script:sa | Should -Match 'AppendToTimeline'
+        $script:sa | Should -Match 'NormalizeAudioLevel'
+        $script:saps | Should -Match 'chair_shot_grade\.ps1'
+        $script:saps | Should -Match 'chair_shot_apply\.py'
+    }
+}

@@ -3,6 +3,12 @@
 本文件记录 Chair 面向用户的变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning 2.0.0](https://semver.org/lang/zh-CN/)。
 历史逐次开发记录（含详细修复过程）仍保存在 `修复与更新说明.txt`。
 
+## [0.15.1] - 2027-01-02
+
+### Added
+- 新增 `chair_resolve.ps1` + `chair_resolve.py`（可选，需 Resolve Studio + 已配置脚本环境）：单文件/目录批量在 Resolve 中应用 LUT/CDL、音频响度归一化（ITU-R BS.1770-4 / True Peak）与人声分离，按 H.264/HEVC NVENC 或 ProRes 422 HQ 渲染，支持音频单独导出 WAV、保留/嵌回封面与 faststart；自动创建临时项目并在结束后切回原项目、删除临时项目、恢复 Deliver 视频主预设。
+- 新增 `chair_shot_apply.ps1` + `chair_shot_apply.py`：把 `chair_shot_grade` 的镜头体检计划接入 Resolve——先按镜头体检（或传入已有 plan），合并同 LUT 相邻段后以帧精确分段搭建时间线，仅对判定为高光过载的镜头套对应高光肩部压缩 LUT，其余镜头保持原样；可选音频响度归一化、嵌回封面并渲染 HEVC/H.264；输出 `<base>_graded.mp4` 与 `.apply.json` 结果。
+
 ## [0.15.0] - 2027-01-02
 
 ### Added

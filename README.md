@@ -30,6 +30,7 @@
 - **保持帧 / 硬切保护**：HoldFix 识别重复/一拍二/一拍三静帧并用前一源帧保持等时长节拍；CutFix 识别硬切并硬切区间统一保持切点前一源帧、避免跨切点补帧；处理后仍由完整帧数、时长、黑场校验把关。
 - **保持帧跳过补帧（HoldSkip 前移，阶段2）**：补帧前先预扫源侧重复/保持帧（SSIM≥0.998 且 YMAX/YAVG 双条件，避免静止背景上小物体运动误判），保持区间直接复制前一源帧、跳过对应 RIFE 生成，其余连续区间分段补帧；HoldFix 复用预扫结果再兜底。支持 `-NoHoldSkip` 关闭；meta/state 记录 `holdSkipSavedOut`。
 - **超分重复帧复用（阶段2）**：HoldFix/CutFix 复制出的重复输出帧只对代表帧做一次 Real-ESRGAN 超分，再复制到重复位置；E2E 合成测试 192 帧中仅 126 唯一帧需要超分（省 66 帧）。可用 `-NoSrDedup` 关闭；去重复用启用时本次自动关闭 pipe-overlap。
+- **按镜头 LUT 应用（Resolve 可选）**：`chair_shot_apply.ps1 -Video <文件> -OutDir <目录>` 先调用镜头体检生成计划（或 `-PlanJson` 复用），切段后用 Resolve Studio 仅对高光过载镜头套用对应 `.cube` 高光压缩 LUT，其余镜头保持原样，可选响度归一化和封面保留，输出 `<base>_graded.mp4`。需本机 Resolve Studio 正在运行；不用 Resolve 的纯分析仍用 `chair_shot_grade.ps1`。
 - **交付自动双检门禁**：`ve.ps1` 在 verify 后自动运行源素材基线 vs 成片对照（`quality_gate/`），硬失败（时长/帧数/画幅/缺音轨）不交付；WARN 记录 flags/hot 样本供人工复核，可用 `-NoDeliveryQc` 关闭。
 - **多音轨音频**：源视频有多条音轨时，成片默认保留所有音轨——主轨沿用处理后的 AAC 256k 并设为默认，额外轨转 AAC 320k/48k（>2ch 384k）非默认并保留 language/title；可用 `-NoExtraAudio` 关闭。已有成片可用 `chair_audio_tracks.ps1 -Video <成片> -Source <源视频>` 只重封装补回额外轨（主轨/视频流复制、保留内嵌封面）。
 - **画质与故障工具链**：体检（黑场、冻结、模糊、块效应、响度）、VFI 伪影雷达、自动局部修复（关键帧对齐局部重编码 deblur/deblock/denoise 等）、字幕检查/对齐、重复视频指纹扫描、1080p60/4K60 兼容副档、观感预览、封面更换与内嵌等。
